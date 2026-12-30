@@ -385,7 +385,7 @@ document.querySelectorAll('.product').forEach(button=>{
 const MODELDATA_ROOT='https://models.temeculaweatherservice.com/';
 let modelMode=false,modelRun=null,modelGrid=null,modelLayers=null,modelField=null,modelValues=null;
 let modelFetchToken=0;
-const modelGridLayer=L.Layer.extend({
+const ModelGridLayer=L.Layer.extend({
   onAdd(map){
     this._map=map;
     this._canvas=L.DomUtil.create('canvas','model-grid-canvas');
@@ -503,6 +503,13 @@ void main(){
     this._grid=grid;this._values=values;this._field=field;
     if(this._map)this._reset();
   },
+  clearGrid(){
+    this._grid=null;this._values=null;this._field=null;
+    if(this._gl&&this._canvas){
+      const gl=this._gl;gl.viewport(0,0,this._canvas.width,this._canvas.height);
+      gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT);
+    }
+  },
   _reset(){
     if(!this._map||!this._canvas||!this._grid||!this._values)return;
     const map=this._map,gl=this._gl,size=map.getSize(),dpr=Math.min(window.devicePixelRatio||1,2);
@@ -514,7 +521,7 @@ void main(){
     gl.viewport(0,0,this._canvas.width,this._canvas.height);
     const w=Number(this._grid.width),h=Number(this._grid.height);
     const lats=this._grid.corner_lats,lons=this._grid.corner_lons;
-    if(!Number.isInteger(w)||!Number.isInteger(h)||!Array.isArray(lats)||!Array.isArray(lons)||lats.length<(w+1)*(h+1)||lons.length<(w+1)*(h+1))throw new Error('Invalid native model grid geometry.');
+    if(!Number.isInteger(w)||!Number.isInteger(h)||w<1||h<1||!Array.isArray(lats)||!Array.isArray(lons)||lats.length!==(w+1)*(h+1)||lons.length!==(w+1)*(h+1))throw new Error('Invalid native model grid geometry: expected '+(w+1)*(h+1)+' corner coordinates for '+w+' × '+h+' cells.');
     const vertices=new Float32Array(w*h*6*4);
     let n=0;
     const add=(x,y,u,v)=>{vertices[n++]=x*dpr;vertices[n++]=y*dpr;vertices[n++]=u;vertices[n++]=v};
@@ -553,6 +560,8 @@ void main(){
     gl.drawArrays(gl.TRIANGLES,0,w*h*6);
   }
 });
+// L.Layer.extend returns a constructor. Keep a real Leaflet layer instance here.
+const modelGridLayer=new ModelGridLayer();
 const modelSelect=document.getElementById('modelSelect');
 const modelVariable=document.getElementById('modelVariable');
 const modelLead=document.getElementById('modelLead');
@@ -613,8 +622,7 @@ function modelDraw(){
   modelGridLayer.setGrid(modelGrid,modelValues,{...modelField,palette:modelPaletteForField(modelVariable.value,modelField)});
 }
 function modelClearCanvas(){
-  if(map.hasLayer(modelGridLayer))modelGridLayer.clearGrid?.();
-  modelGridLayer._grid=null;modelGridLayer._values=null;modelGridLayer._field=null;
+  modelGridLayer.clearGrid();
 }
 async function loadModel(name){
   const token=++modelFetchToken;
@@ -645,7 +653,7 @@ async function loadModel(name){
     await loadModelField();
     modelStatus.textContent=name+' · cycle '+latest.cycle+' · '+grid.width+' × '+grid.height+' native grid';
     document.getElementById('status').textContent='Weather Models · '+name;
-    map.fitBounds([[Math.min(...grid.corner_lats),Math.min(...grid.corner_lons)],[Math.max(...grid.corner_lats),Math.max(...grid.corner_lons)]],{padding:[20,20]});
+    if(Array.isArray(layers.bounds)&&layers.bounds.length===2)map.fitBounds(layers.bounds,{padding:[20,20]});
   }catch(error){
     if(token!==modelFetchToken)return;
     modelStatus.textContent='Model load failed: '+error.message;
@@ -668,7 +676,7 @@ async function loadModelField(){
     const values=await modelFetchValues(MODELDATA_ROOT+modelRun.path+'data/'+field.id+'_'+index+'.json.gz');
     if(token!==modelFetchToken)return;
     modelField=field;modelValues=values;
-    if(values.length!==modelGrid.width*modelGrid.height)throw new Error('Grid value count '+values.length+' does not match '+modelGrid.width+' × '+modelGrid.height);
+    if(values.length!==modelGrid.width*modelGrid.height)throw new Error('Grid value count '+values.length+' does not match '+modelGrid.width+' × '+modelGrid.height+' cells.');
     modelClearCanvas();
     modelDraw();
     modelStatus.textContent=modelRun.name+' · '+label+' · F'+String(lead).padStart(2,'0');
