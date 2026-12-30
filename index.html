@@ -291,6 +291,7 @@ function modelSetMode(mode){
     else if(!map.hasLayer(modelGridLayer))modelGridLayer.addTo(map);
   }else{
     if(map.hasLayer(modelGridLayer))map.removeLayer(modelGridLayer);
+    modelClearCanvas();
     if(activeRadarLayer&&!map.hasLayer(activeRadarLayer))activeRadarLayer.addTo(map);
     document.getElementById('status').textContent='MRMS · '+radarProductNames[activeRadarProduct];
   }
@@ -409,6 +410,7 @@ async function loadModelField(){
   const hours=field.hours||[];
   const index=Math.max(0,Math.min(hours.length-1,Number(modelLead.value)||0));
   modelLead.max=String(Math.max(0,hours.length-1));
+  modelLead.value=String(index);
   const lead=Number(field.leads?.[String(index)]??hours[index]??index);
   modelLeadLabel.textContent='Forecast hour '+lead+' · '+(modelRun.latest.cycle||'');
   modelStatus.textContent='Loading '+label+'…';
