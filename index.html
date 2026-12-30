@@ -45,8 +45,8 @@ body.light-theme #modelControls select{background:#fff;color:#222;border-color:#
 #cameraStatus{color:#bbb;font-size:11px;padding:5px 16px 0}
 #status{position:absolute;left:10px;bottom:10px;z-index:900;color:#ddd;background:#242424bd;padding:5px 8px;font-size:12px}
 .maplibregl-ctrl-attrib{font-size:9px!important}
-.camera-marker{width:12px;height:12px;border-radius:50%;background:#ffcf40;border:2px solid #222;box-shadow:0 0 4px #000}
-.camera-marker.offline{background:#888}
+.camera-marker{width:12px;height:12px;border-radius:50%;background:#ffcf40;border:0;box-shadow:none;outline:0}
+.camera-marker.offline{background:#888;border:0;box-shadow:none;outline:0}
 .mping-icon-marker{background:transparent;border:0}
 .mping-icon-marker img{display:block;width:26px;height:26px;object-fit:contain;user-select:none;-webkit-user-drag:none}
 .lsr-icon-marker{background:transparent;border:0}
@@ -206,6 +206,7 @@ body.light-theme #status{background:#f8faf0ed;color:#253247;border-color:#cbd5e1
     <label for="modelLead">Forecast hour</label>
     <input id="modelLead" type="range" min="0" max="0" value="0" step="1">
     <div id="modelLeadLabel">Loading forecast…</div>
+    <label class="layer-option" style="padding-left:0"><input type="checkbox" id="modelSmooth" checked><span>Smooth model grid</span></label>
     <div id="modelStatus">Choose a model to load its latest run.</div>
   </div>
   <div class="drawer-heading">Appearance</div>
@@ -269,7 +270,7 @@ const WMS={
  tops:["conus_neet_v18","","https://opengeo.ncep.noaa.gov/geoserver/conus/conus_neet_v18/ows"]
 };
 const NAMES={base:"Base Reflectivity",composite:"Composite Reflectivity",ptype:"Precipitation Type",tops:"Echo Tops"};
-let product="base",theme="dark",mode="radar",modelRun=null,grid=null,field=null,values=null,loadId=0,fieldId=0;
+let product="base",theme="dark",mode="radar",modelRun=null,grid=null,field=null,values=null,loadId=0,fieldId=0;const MODEL_CACHE=new Map();
 const map=new maplibregl.Map({container:"map",style:"https://api.maptiler.com/maps/streets-v2-dark/style.json?key="+KEY,center:[-119.5,36],zoom:4.3,maxZoom:18});
 map.addControl(new maplibregl.NavigationControl(),"top-left");
 map.addControl(new maplibregl.ScaleControl({unit:"imperial"}),"bottom-left");
@@ -326,11 +327,12 @@ this.vertices=verts.subarray(0,n);this.count=n/4;this.field=new Float32Array(w*h
 clear(){this.vertices=null;this.count=0;map.triggerRepaint()},
 render(gl,args){if(!this.vertices)return;const matrix=args.defaultProjectionData?.mainMatrix||args.modelViewProjectionMatrix||args;gl.useProgram(this.program);gl.bindVertexArray(this.vao);
 if(this.dirty){gl.bindBuffer(gl.ARRAY_BUFFER,this.buffer);gl.bufferData(gl.ARRAY_BUFFER,this.vertices,gl.DYNAMIC_DRAW);const p=gl.getAttribLocation(this.program,"a_pos"),q=gl.getAttribLocation(this.program,"a_grid");gl.enableVertexAttribArray(p);gl.enableVertexAttribArray(q);gl.vertexAttribPointer(p,2,gl.FLOAT,false,16,0);gl.vertexAttribPointer(q,2,gl.FLOAT,false,16,8);gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,this.texture);gl.pixelStorei(gl.UNPACK_ALIGNMENT,4);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST);gl.texImage2D(gl.TEXTURE_2D,0,gl.R32F,this.width,this.height,0,gl.RED,gl.FLOAT,this.field);this.dirty=false}
-const st=this.style;gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,this.texture);gl.uniform1i(this.u.data,0);gl.uniform1i(this.u.smooth,1);gl.uniformMatrix4fv(this.u.matrix,false,matrix);gl.uniform1f(this.u.lo,st.lo);gl.uniform1f(this.u.hi,st.hi);gl.uniform1f(this.u.hide,Number.isFinite(st.min)?st.min-1e-6:-1e30);gl.uniform1f(this.u.opacity,.88);gl.uniform1i(this.u.categorical,st.categorical?1:0);gl.uniform1i(this.u.count,st.colors.length);gl.uniform3fv(this.u.colors,this.colors);gl.uniform1i(this.u.binned,st.bounds?1:0);gl.uniform1fv(this.u.bounds,this.bounds);gl.enable(gl.BLEND);gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA);gl.drawArrays(gl.TRIANGLES,0,this.count);gl.bindVertexArray(null)}
+const st=this.style;gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,this.texture);gl.uniform1i(this.u.data,0);gl.uniform1i(this.u.smooth,$("modelSmooth").checked?1:0);gl.uniformMatrix4fv(this.u.matrix,false,matrix);gl.uniform1f(this.u.lo,st.lo);gl.uniform1f(this.u.hi,st.hi);gl.uniform1f(this.u.hide,Number.isFinite(st.min)?st.min-1e-6:-1e30);gl.uniform1f(this.u.opacity,.88);gl.uniform1i(this.u.categorical,st.categorical?1:0);gl.uniform1i(this.u.count,st.colors.length);gl.uniform3fv(this.u.colors,this.colors);gl.uniform1i(this.u.binned,st.bounds?1:0);gl.uniform1fv(this.u.bounds,this.bounds);gl.enable(gl.BLEND);gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA);gl.drawArrays(gl.TRIANGLES,0,this.count);gl.bindVertexArray(null)}
 };
 function installGrid(){if(!map.getLayer("weather-grid")){const label=map.getStyle().layers.find(l=>l.type==="symbol");map.addLayer(modelOverlay,label?.id)}modelOverlay.setGrid(grid,values,field)}
-async function json(url){const r=await fetch(url,{cache:"no-store"});if(!r.ok)throw Error("HTTP "+r.status);return r.json()}
-async function gz(url){const r=await fetch(url,{cache:"no-store"});if(!r.ok)throw Error("HTTP "+r.status);const b=await r.arrayBuffer();const d=await new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer();const x=JSON.parse(new TextDecoder().decode(d));return Array.isArray(x)?x:(x.values||x.data||x.grid||x.v||x.field)}
+$("modelSmooth").onchange=()=>{if(mode==="models"&&grid&&values&&field){modelOverlay.setGrid(grid,values,field)}};
+async function json(url){const r=await fetch(url,{cache:"force-cache"});if(!r.ok)throw Error("HTTP "+r.status);return r.json()}
+async function gz(url){if(MODEL_CACHE.has(url))return MODEL_CACHE.get(url);const r=await fetch(url,{cache:"force-cache"});if(!r.ok)throw Error("HTTP "+r.status);const b=await r.arrayBuffer();const d=await new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer();const x=JSON.parse(new TextDecoder().decode(d)),v=Array.isArray(x)?x:(x.values||x.data||x.grid||x.v||x.field);MODEL_CACHE.set(url,v);if(MODEL_CACHE.size>12)MODEL_CACHE.delete(MODEL_CACHE.keys().next().value);return v}
 async function loadModel(){
  const token=++loadId,name=$("modelSelect").value;modelRun=grid=field=values=null;modelOverlay.clear();$("modelStatus").textContent="Loading "+name+"…";
  try{const latest=await json(ROOT+name+"/latest.json");if(token!==loadId)return;if(latest.status&&latest.status!=="complete")throw Error("Run status: "+latest.status);const path=String(latest.path||name+"/runs/"+latest.cycle+"/").replace(/^\/+|\/+$/g,"")+"/";const [g,l]=await Promise.all([json(ROOT+path+"data/grid.json"),json(ROOT+path+"map/layers.json")]);if(token!==loadId)return;if(!g.native||!g.corner_lats||!g.corner_lons)throw Error("Native grid corners missing");modelRun={latest,path,name};grid=g;$("modelVariable").innerHTML="";const entries=Object.entries(l.layers||{});for(const [label,f] of entries){const o=document.createElement("option");o.value=label;o.textContent=label;$("modelVariable").appendChild(o)}const chosen=entries.find(x=>/2m temperature/i.test(x[0]))||entries.find(x=>/composite reflectivity/i.test(x[0]))||entries[0];$("modelVariable").value=chosen[0];$("modelLead").max=String(chosen[1].hours.length-1);$("modelLead").value=0;modelRun.layers=l;await loadField();$("modelStatus").textContent=name+" · "+latest.cycle+" · "+g.width+" × "+g.height}
