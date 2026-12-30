@@ -7,12 +7,14 @@
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
 <style>
 html,body,#map{height:100%;width:100%;margin:0}
+/* Keep native MRMS raster cells crisp instead of browser-interpolating radar tiles. */
+.radar-pixelated{image-rendering:pixelated;image-rendering:crisp-edges}
 body{font-family:Arial,sans-serif;overflow:hidden;background:#202326}
 #map{background:#292d30}
 #controls{position:absolute;right:0;bottom:0;z-index:1000;width:min(360px,100vw);background:#292929ef;color:#fff;padding:8px 12px 10px;box-sizing:border-box}
 #time{text-align:center;font-size:16px;font-weight:bold;margin-bottom:5px}
-#timeline{width:100%;margin:0;accent-color:#7774cf}
-#buttons{display:flex;justify-content:space-around;align-items:center;margin-top:5px}
+#timeline{display:none;width:100%;margin:0;accent-color:#7774cf}
+#buttons{display:none;justify-content:space-around;align-items:center;margin-top:5px}
 button{border:0;color:white;background:transparent;font-size:25px;cursor:pointer;padding:2px 12px}
 button:hover{background:#ffffff20}
 #drawer{position:absolute;z-index:1001;right:0;bottom:114px;width:min(360px,100vw);background:#292929ef;color:#eee;padding:8px 0 12px;box-sizing:border-box;display:none;max-height:70vh;overflow:auto}
@@ -147,124 +149,84 @@ function setTheme(theme){
   });
 }
 
-// NOAA MRMS time-enabled ImageServer. The service accepts epoch milliseconds (UTC).
-const radarTimeUrl='https://mapservices.weather.noaa.gov/eventdriven/rest/services/radar/radar_base_reflectivity_time/ImageServer/WMSServer';
-const radarLatestUrl='https://mapservices.weather.noaa.gov/eventdriven/rest/services/radar/radar_base_reflectivity/MapServer/WMSServer';
-const radar=L.tileLayer.wms(radarTimeUrl,{
-  layers:'0',format:'image/png',transparent:true,version:'1.3.0',
-  opacity:0.88,time:'', tiled:true
-});
-const radarFallback=L.tileLayer.wms(radarLatestUrl,{
-  layers:'3',format:'image/png',transparent:true,version:'1.3.0',
-  opacity:0.88,tiled:true
-});
-
-// NOAA nowCOAST MRMS reflectivity mosaic. This is a live WMS layer,
-// separate from the time-enabled base-reflectivity layer above.
-const compositeRadarUrl='https://nowcoast.noaa.gov/geoserver/observations/weather_radar/ows';
-const compositeRadar=L.tileLayer.wms(compositeRadarUrl,{
-  layers:'conus_base_reflectivity_mosaic',
-  styles:'',
-  format:'image/png',
-  transparent:true,
-  version:'1.1.1',
-  opacity:0.90,
-  tiled:true
-});
+// NOAA/NCEP MRMS CONUS quality-controlled mosaics.
+// Each product is served by its own documented GeoServer WMS layer.
+const mrmsLayers={
+  base:L.tileLayer.wms('https://opengeo.ncep.noaa.gov/geoserver/conus/conus_bref_qcd/ows',{
+    layers:'conus_bref_qcd',styles:'radar_reflectivity',format:'image/png',
+    transparent:true,version:'1.1.1',opacity:0.92,tiled:true,
+    className:'radar-pixelated',crossOrigin:true
+  }),
+  composite:L.tileLayer.wms('https://opengeo.ncep.noaa.gov/geoserver/conus/conus_cref_qcd/ows',{
+    layers:'conus_cref_qcd',styles:'',format:'image/png',
+    transparent:true,version:'1.1.1',opacity:0.92,tiled:true,
+    className:'radar-pixelated',crossOrigin:true
+  }),
+  ptype:L.tileLayer.wms('https://opengeo.ncep.noaa.gov/geoserver/conus/conus_pcpn_typ/ows',{
+    layers:'conus_pcpn_typ',styles:'',format:'image/png',
+    transparent:true,version:'1.1.1',opacity:0.92,tiled:true,
+    className:'radar-pixelated',crossOrigin:true
+  }),
+  tops:L.tileLayer.wms('https://opengeo.ncep.noaa.gov/geoserver/conus/conus_neet_v18/ows',{
+    layers:'conus_neet_v18',styles:'',format:'image/png',
+    transparent:true,version:'1.1.1',opacity:0.92,tiled:true,
+    className:'radar-pixelated',crossOrigin:true
+  })
+};
+const radarProductNames={
+  base:'Base Reflectivity',
+  composite:'Composite Reflectivity',
+  ptype:'Precipitation Type',
+  tops:'Echo Tops'
+};
 let activeRadarProduct='base';
-compositeRadar.on('tileerror',()=>{
-  if(activeRadarProduct==='composite'){
-    document.getElementById('status').textContent='MRMS · Composite Reflectivity (service error)';
-  }
-});
-compositeRadar.on('load',()=>{
-  if(activeRadarProduct==='composite'){
-    document.getElementById('status').textContent='MRMS · Composite Reflectivity';
-  }
-});
 let radarUsingFallback=false;
-radar.on('tileerror',()=>{
-  if(radarUsingFallback)return;
-  radarUsingFallback=true;
-  if(map.hasLayer(radar))map.removeLayer(radar);
-  radarFallback.addTo(map);
-  document.getElementById('status').textContent='MRMS · Base Reflectivity (latest)';
-});
-radar.on('load',()=>{
-  if(!radarUsingFallback)document.getElementById('status').textContent='MRMS · Base Reflectivity';
-});
-radar.addTo(map);
+let activeRadarLayer=mrmsLayers.base;
 
-const slider=document.getElementById('timeline');
-const timeLabel=document.getElementById('time');
-const playButton=document.getElementById('play');
-const drawer=document.getElementById('drawer');
-let playing=false,timer=null,frameTimes=[];
-function buildTimes(){
-  const now=Date.now();
-  const latest=Math.floor(now/300000)*300000;
-  frameTimes=Array.from({length:20},(_,i)=>latest-(19-i)*300000);
-  updateFrame(19);
-}
-function updateFrame(index){
-  index=Math.max(0,Math.min(19,index));slider.value=index;
-  const t=frameTimes[index];
-  if(!radarUsingFallback)radar.setParams({time:String(t),_refresh:Date.now()});
-  timeLabel.textContent=new Date(t).toLocaleString([],{month:'numeric',day:'numeric',year:'numeric',hour:'numeric',minute:'2-digit'})+' '+(index+1)+'/20';
-}
-function step(n){updateFrame(Number(slider.value)+n)}
-function stop(){playing=false;clearInterval(timer);timer=null;playButton.textContent='▶'}
-function start(){
-  if(playing)return;playing=true;playButton.textContent='Ⅱ';
-  timer=setInterval(()=>{let n=Number(slider.value)+1;if(n>19)n=0;updateFrame(n)},600);
-}
-slider.addEventListener('input',()=>{stop();updateFrame(Number(slider.value))});
-document.getElementById('first').onclick=()=>{stop();updateFrame(0)};
-document.getElementById('back').onclick=()=>{stop();step(-1)};
-document.getElementById('forward').onclick=()=>{stop();step(1)};
-document.getElementById('last').onclick=()=>{stop();updateFrame(19)};
-playButton.onclick=()=>playing?stop():start();
-document.getElementById('openDrawer').onclick=()=>drawer.classList.add('open');
-document.getElementById('drawerToggle').onclick=()=>drawer.classList.remove('open');
-document.querySelectorAll('.theme-choice').forEach(button=>{
-  button.addEventListener('click',()=>setTheme(button.dataset.theme));
-});
-setTheme('dark');
-
-document.querySelectorAll('.product').forEach(button=>button.addEventListener('click',()=>{
-  const product=button.dataset.product;
-  if(product==='ptype'||product==='tops'){
-    document.getElementById('status').textContent=button.textContent+' · not connected yet';
-    alert(button.textContent+' is not connected yet.');
-    return;
-  }
-
-  document.querySelectorAll('.product').forEach(b=>b.classList.remove('active'));
-  button.classList.add('active');
+function selectRadarProduct(product){
+  const nextLayer=mrmsLayers[product];
+  if(!nextLayer)return;
+  if(activeRadarLayer&&map.hasLayer(activeRadarLayer))map.removeLayer(activeRadarLayer);
   activeRadarProduct=product;
-
-  if(product==='composite'){
-    if(map.hasLayer(radar))map.removeLayer(radar);
-    if(map.hasLayer(radarFallback))map.removeLayer(radarFallback);
-    if(!map.hasLayer(compositeRadar))compositeRadar.addTo(map);
-    document.getElementById('time').textContent='Live MRMS composite mosaic · updates as NOAA publishes new imagery';
-    document.getElementById('timeline').disabled=true;
-    document.querySelectorAll('#buttons button').forEach(b=>b.disabled=true);
-    document.getElementById('status').textContent='MRMS · Composite Reflectivity';
-  }else{
-    if(map.hasLayer(compositeRadar))map.removeLayer(compositeRadar);
-    if(radarUsingFallback){
-      if(!map.hasLayer(radarFallback))radarFallback.addTo(map);
-    }else{
-      if(!map.hasLayer(radar))radar.addTo(map);
+  activeRadarLayer=nextLayer;
+  activeRadarLayer.addTo(map);
+  document.querySelectorAll('.product').forEach(button=>{
+    button.classList.toggle('active',button.dataset.product===product);
+  });
+  document.getElementById('status').textContent='MRMS · '+radarProductNames[product];
+  document.getElementById('time').textContent='Live MRMS mosaic · latest available scan';
+  activeRadarLayer.once('load',()=>{
+    if(activeRadarProduct===product)document.getElementById('status').textContent='MRMS · '+radarProductNames[product];
+  });
+}
+Object.entries(mrmsLayers).forEach(([product,layer])=>{
+  layer.on('tileerror',()=>{
+    if(activeRadarProduct===product){
+      document.getElementById('status').textContent='MRMS · '+radarProductNames[product]+' (tile error)';
     }
-    document.getElementById('timeline').disabled=false;
-    document.querySelectorAll('#buttons button').forEach(b=>b.disabled=false);
-    document.getElementById('status').textContent=radarUsingFallback?'MRMS · Base Reflectivity (latest)':'MRMS · Base Reflectivity';
-    updateFrame(Number(slider.value));
-  }
-}));
+  });
+  layer.on('load',()=>{
+    if(activeRadarProduct===product){
+      document.getElementById('status').textContent='MRMS · '+radarProductNames[product];
+    }
+  });
+});
+mrmsLayers.base.addTo(map);
 
+// This view is a live latest-scan mosaic, not a fabricated time loop.
+// Refresh only the selected product to avoid unnecessary tile requests.
+document.getElementById('time').textContent='Live MRMS mosaic · latest available scan';
+setInterval(()=>{
+  if(activeRadarLayer){
+    activeRadarLayer.setParams({refresh:Date.now()});
+    activeRadarLayer.redraw();
+  }
+},120000);
+
+const drawer=document.getElementById('drawer');
+document.querySelectorAll('.product').forEach(button=>{
+  button.addEventListener('click',()=>selectRadarProduct(button.dataset.product));
+});
 // ALERTCalifornia public camera layer.
 // Camera locations and latest image URLs come from its public ArcGIS FeatureServer.
 // No API key is required for this read-only feature-layer query.
@@ -617,8 +579,7 @@ fetchLsr();
 setInterval(fetchLsr,300000);
 
 
-buildTimes();
-setInterval(buildTimes,300000);
+
 </script>
 </body>
 </html>
