@@ -219,6 +219,10 @@ body.light-theme #status{background:#f8faf0ed;color:#253247;border-color:#cbd5e1
   <label class="layer-option"><input type="checkbox" id="mpingToggle"><span>mPING Reports</span></label>
   <div class="layer-note">Crowdsourced precipitation and weather reports. Select a report for details.</div>
   <div id="mpingStatus" class="layer-note" style="padding-left:16px">mPING layer is off.</div>
+
+  <label class="layer-option"><input type="checkbox" id="nwsWarningsToggle"><span>NWS Warnings</span></label>
+  <div class="layer-note">Active NWS warning and watch polygons, color-coded by hazard. Refreshes every 2 minutes.</div>
+  <div id="nwsWarningsStatus" class="layer-note" style="padding-left:16px">NWS warning layer is off.</div>
   <label class="layer-option"><input type="checkbox" id="lsrToggle"><span>Local Storm Reports (LSR)</span></label>
   <div class="layer-note">NWS Local Storm Reports for the Southern California and nearby region. Select a report for details.</div>
   <div id="lsrStatus" class="layer-note" style="padding-left:16px">LSR layer is off.</div>
@@ -798,6 +802,99 @@ mpingToggle.addEventListener('change',()=>{
 fetchMping();
 setInterval(fetchMping,60000);
  
+
+// Active National Weather Service alerts. Geometry is drawn as Leaflet polygons,
+// with the same category colors used by the WXDC Warnings.java palette.
+const NWS_ALERTS_URL='https://api.weather.gov/alerts/active?status=actual&message_type=alert,update';
+const nwsWarningsToggle=document.getElementById('nwsWarningsToggle');
+const nwsWarningsStatus=document.getElementById('nwsWarningsStatus');
+const nwsWarningsLayer=L.geoJSON(null,{
+  style:feature=>{
+    const event=String(feature.properties?.event||'').toLowerCase();
+    let color='#00FBFF';
+    if(event.includes('tornado')) color=event.includes('watch')?'#FF00FF':'#FF00FF';
+    else if(event.includes('severe thunderstorm')) color='#FF0000';
+    else if(event.includes('flood')) color='#00CD00';
+    else if(event.includes('special marine')) color='#FF8C00';
+    else if(event.includes('special weather statement')) color='#00FBFF';
+    else if(/winter storm|blizzard|ice storm|snow squall/.test(event)) color='#FF69B4';
+    else if(/heat|excessive heat/.test(event)) color='#FF4500';
+    else if(/wind advisory|high wind/.test(event)) color='#C08040';
+    else if(/fog/.test(event)) color='#B0B0B0';
+    else if(/fire weather/.test(event)) color='#FF8C00';
+    else if(/coastal flood| lakeshore flood/.test(event)) color='#20A060';
+    const isWatch=event.includes('watch');
+    return {
+      color:'#202020',weight:2.5,opacity:0.95,
+      fillColor:color,fillOpacity:isWatch?0.16:0.24,
+      lineCap:'round',lineJoin:'round'
+    };
+  },
+  onEachFeature:(feature,layer)=>{
+    const p=feature.properties||{};
+    const popup=document.createElement('div');
+    popup.style.minWidth='210px';popup.style.maxWidth='320px';
+    const heading=document.createElement('strong');
+    heading.textContent=String(p.event||'NWS Alert');popup.appendChild(heading);
+    const add=(label,value)=>{
+      if(value){const el=document.createElement('div');el.style.marginTop='5px';el.textContent=label+String(value);popup.appendChild(el)}
+    };
+    add('Headline: ',p.headline);
+    add('Area: ',p.areaDesc);
+    add('Effective: ',p.effective||p.onset);
+    add('Expires: ',p.expires||p.ends);
+    add('Severity: ',p.severity);
+    add('Certainty: ',p.certainty);
+    if(p.description){
+      const details=document.createElement('details');
+      details.style.marginTop='7px';
+      const summary=document.createElement('summary');summary.textContent='Description';details.appendChild(summary);
+      const body=document.createElement('div');body.style.whiteSpace='pre-wrap';body.style.marginTop='5px';body.textContent=String(p.description);details.appendChild(body);
+      popup.appendChild(details);
+    }
+    if(p.instruction)add('Instructions: ',p.instruction);
+    layer.bindPopup(popup);
+    if(p.headline)layer.bindTooltip(String(p.headline),{sticky:true});
+  }
+});
+let nwsWarningsFetchBusy=false;
+async function fetchNwsWarnings(){
+  if(nwsWarningsFetchBusy||!nwsWarningsToggle.checked)return;
+  nwsWarningsFetchBusy=true;
+  nwsWarningsStatus.textContent='Loading active NWS alerts…';
+  try{
+    const response=await fetch(NWS_ALERTS_URL,{
+      headers:{Accept:'application/geo+json, application/json'},
+      cache:'no-store'
+    });
+    if(!response.ok)throw new Error('NWS API returned HTTP '+response.status);
+    const data=await response.json();
+    if(data.type!=='FeatureCollection'||!Array.isArray(data.features))
+      throw new Error('NWS API did not return a GeoJSON FeatureCollection');
+    // Keep the last good display if a request fails; replace only after validation.
+    nwsWarningsLayer.clearLayers();
+    nwsWarningsLayer.addData(data);
+    if(nwsWarningsToggle.checked&&!map.hasLayer(nwsWarningsLayer))nwsWarningsLayer.addTo(map);
+    const updated=new Date().toLocaleTimeString([],{hour:'numeric',minute:'2-digit'});
+    nwsWarningsStatus.textContent=data.features.length.toLocaleString()+' active alerts · updated '+updated;
+  }catch(error){
+    console.error('NWS warnings:',error);
+    nwsWarningsStatus.textContent='Unable to refresh NWS warnings: '+error.message;
+  }finally{nwsWarningsFetchBusy=false}
+}
+nwsWarningsToggle.addEventListener('change',()=>{
+  if(nwsWarningsToggle.checked){
+    if(!map.hasLayer(nwsWarningsLayer))nwsWarningsLayer.addTo(map);
+    fetchNwsWarnings();
+    document.getElementById('status').textContent='NWS · Active Warnings';
+  }else{
+    map.removeLayer(nwsWarningsLayer);
+    nwsWarningsStatus.textContent='NWS warning layer is off.';
+    document.getElementById('status').textContent='MRMS · '+radarProductNames[activeRadarProduct];
+  }
+});
+setInterval(fetchNwsWarnings,120000);
+
 // NWS Local Storm Reports (LSRs), served as GeoJSON by the Iowa Environmental Mesonet.
 // Geographic bounds cover California and nearby portions of the western U.S.
 const LSR_GEOJSON_URL='https://mesonet.agron.iastate.edu/geojson/lsr.geojson?west=-125&east=-113&north=43.5&south=31&hours=48';
