@@ -264,12 +264,19 @@ const drawer=document.getElementById('drawer');
 const openDrawerButton=document.getElementById('openDrawer');
 const drawerToggleButton=document.getElementById('drawerToggle');
 function setDrawerOpen(open){
+  // Set both the class and inline display so the drawer remains reliable
+  // even if another stylesheet or Leaflet control changes display styling.
   drawer.classList.toggle('open',open);
+  drawer.style.display=open?'block':'none';
+  drawer.style.visibility=open?'visible':'hidden';
+  drawer.style.pointerEvents=open?'auto':'none';
+  drawer.style.zIndex='2000';
   openDrawerButton.style.display=open?'none':'block';
+  openDrawerButton.style.pointerEvents=open?'none':'auto';
   drawer.setAttribute('aria-hidden',open?'false':'true');
 }
-openDrawerButton.addEventListener('click',()=>setDrawerOpen(true));
-drawerToggleButton.addEventListener('click',()=>setDrawerOpen(false));
+openDrawerButton.onclick=()=>setDrawerOpen(true);
+drawerToggleButton.onclick=()=>setDrawerOpen(false);
 setDrawerOpen(false);
 document.querySelectorAll('.product').forEach(button=>{
   button.addEventListener('click',()=>selectRadarProduct(button.dataset.product));
