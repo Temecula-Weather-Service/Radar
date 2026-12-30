@@ -254,7 +254,7 @@ function openCamera(id){
   cameraMode.innerHTML='<span>360</span>';
   renderCameraImage();
   clearInterval(selectedImageTimer);
-  selectedImageTimer=setInterval(refreshSelectedImage,30000);
+  selectedImageTimer=setInterval(async()=>{await fetchCameras();refreshSelectedImage()},30000);
 }
 function renderCameraImage(){
   cameraImageWrap.innerHTML='';
