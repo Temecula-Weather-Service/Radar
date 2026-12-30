@@ -384,7 +384,7 @@ document.querySelectorAll('.product').forEach(button=>{
 // is retained instead of stretching the model into a rectangular image.
 const MODELDATA_ROOT='https://models.temeculaweatherservice.com/';
 let modelMode=false,modelRun=null,modelGrid=null,modelLayers=null,modelField=null,modelValues=null;
-let modelFetchToken=0;
+let modelFetchToken=0,modelFieldFetchToken=0;
 const ModelGridLayer=L.Layer.extend({
   onAdd(map){
     this._map=map;
@@ -579,7 +579,9 @@ function modelSetMode(mode){
     if(activeRadarLayer&&map.hasLayer(activeRadarLayer))map.removeLayer(activeRadarLayer);
     document.getElementById('status').textContent='Weather Models · '+modelSelect.value;
     if(!map.hasLayer(modelGridLayer))modelGridLayer.addTo(map);
-    if(!modelRun)loadModel(modelSelect.value);
+    if(modelGrid&&modelValues&&modelField)modelDraw();
+    else if(!modelRun)loadModel(modelSelect.value);
+    else loadModelField();
   }else{
     if(map.hasLayer(modelGridLayer))map.removeLayer(modelGridLayer);
     modelClearCanvas();
@@ -671,10 +673,10 @@ async function loadModelField(){
   const lead=Number(field.leads?.[String(index)]??hours[index]??index);
   modelLeadLabel.textContent='Forecast hour '+lead+' · '+(modelRun.latest.cycle||'');
   modelStatus.textContent='Loading '+label+'…';
-  const token=modelFetchToken;
+  const token=modelFetchToken,fieldToken=++modelFieldFetchToken;
   try{
     const values=await modelFetchValues(MODELDATA_ROOT+modelRun.path+'data/'+field.id+'_'+index+'.json.gz');
-    if(token!==modelFetchToken)return;
+    if(token!==modelFetchToken||fieldToken!==modelFieldFetchToken)return;
     modelField=field;modelValues=values;
     if(values.length!==modelGrid.width*modelGrid.height)throw new Error('Grid value count '+values.length+' does not match '+modelGrid.width+' × '+modelGrid.height+' cells.');
     modelClearCanvas();
@@ -682,7 +684,7 @@ async function loadModelField(){
     modelStatus.textContent=modelRun.name+' · '+label+' · F'+String(lead).padStart(2,'0');
     document.getElementById('status').textContent='Weather Models · '+modelRun.name+' · '+label;
   }catch(error){
-    if(token!==modelFetchToken)return;
+    if(token!==modelFetchToken||fieldToken!==modelFieldFetchToken)return;
     modelStatus.textContent='Field load failed: '+error.message;
   }
 }
