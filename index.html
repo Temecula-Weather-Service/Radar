@@ -380,9 +380,139 @@ document.querySelectorAll('.product').forEach(button=>{
 // Grid cell corners are read from data/grid.json, so the native Lambert grid shape
 // is retained instead of stretching the model into a rectangular image.
 const MODELDATA_ROOT='https://models.temeculaweatherservice.com/';
-const modelGridLayer=L.layerGroup();
 let modelMode=false,modelRun=null,modelGrid=null,modelLayers=null,modelField=null,modelValues=null;
-let modelFetchToken=0,modelDrawCanvas=null,modelDrawContext=null;
+let modelFetchToken=0;
+const modelGridLayer=L.Layer.extend({
+  onAdd(map){
+    this._map=map;
+    this._canvas=L.DomUtil.create('canvas','model-grid-canvas');
+    this._canvas.style.position='absolute';
+    this._canvas.style.pointerEvents='none';
+    this._canvas.style.zIndex='350';
+    this._gl=this._canvas.getContext('webgl',{alpha:true,antialias:false,premultipliedAlpha:false});
+    if(!this._gl)throw new Error('WebGL is unavailable in this browser.');
+    this._initGL();
+    map.getPanes().overlayPane.appendChild(this._canvas);
+    this._reset();
+  },
+  onRemove(){
+    if(this._canvas)L.DomUtil.remove(this._canvas);
+    this._canvas=null;this._gl=null;this._program=null;
+  },
+  _initGL(){
+    const gl=this._gl;
+    const compile=(type,source)=>{
+      const shader=gl.createShader(type);gl.shaderSource(shader,source);gl.compileShader(shader);
+      if(!gl.getShaderParameter(shader,gl.COMPILE_STATUS))throw new Error(gl.getShaderInfoLog(shader)||'WebGL shader compile failed');
+      return shader;
+    };
+    const vs=compile(gl.VERTEX_SHADER,`attribute vec2 a_position;
+attribute vec2 a_uv;
+uniform vec2 u_resolution;
+varying vec2 v_uv;
+void main(){
+  vec2 clip=(a_position/u_resolution)*2.0-1.0;
+  gl_Position=vec4(clip.x,-clip.y,0.0,1.0);
+  v_uv=a_uv;
+}`);
+    const fs=compile(gl.FRAGMENT_SHADER,`precision mediump float;
+uniform sampler2D u_values;
+uniform float u_lo;
+uniform float u_hi;
+uniform float u_opacity;
+varying vec2 v_uv;
+vec3 ramp(float t){
+  vec3 c0=vec3(0.055,0.10,0.38);
+  vec3 c1=vec3(0.08,0.38,0.72);
+  vec3 c2=vec3(0.06,0.68,0.68);
+  vec3 c3=vec3(0.22,0.68,0.28);
+  vec3 c4=vec3(0.88,0.78,0.12);
+  vec3 c5=vec3(0.90,0.34,0.08);
+  vec3 c6=vec3(0.78,0.08,0.12);
+  vec3 c7=vec3(0.96,0.92,0.96);
+  if(t<0.18)return mix(c0,c1,t/0.18);
+  if(t<0.36)return mix(c1,c2,(t-0.18)/0.18);
+  if(t<0.52)return mix(c2,c3,(t-0.36)/0.16);
+  if(t<0.68)return mix(c3,c4,(t-0.52)/0.16);
+  if(t<0.82)return mix(c4,c5,(t-0.68)/0.14);
+  if(t<0.93)return mix(c5,c6,(t-0.82)/0.11);
+  return mix(c6,c7,(t-0.93)/0.07);
+}
+void main(){
+  float raw=texture2D(u_values,v_uv).r;
+  float t=clamp(raw,0.0,1.0);
+  gl_FragColor=vec4(ramp(t),u_opacity);
+}`);
+    this._program=gl.createProgram();gl.attachShader(this._program,vs);gl.attachShader(this._program,fs);gl.linkProgram(this._program);
+    if(!gl.getProgramParameter(this._program,gl.LINK_STATUS))throw new Error(gl.getProgramInfoLog(this._program)||'WebGL program link failed');
+    gl.useProgram(this._program);
+    this._buffer=gl.createBuffer();
+    this._texture=gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D,this._texture);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+    this._aPosition=gl.getAttribLocation(this._program,'a_position');
+    this._aUv=gl.getAttribLocation(this._program,'a_uv');
+    this._uResolution=gl.getUniformLocation(this._program,'u_resolution');
+    this._uLo=gl.getUniformLocation(this._program,'u_lo');
+    this._uHi=gl.getUniformLocation(this._program,'u_hi');
+    this._uOpacity=gl.getUniformLocation(this._program,'u_opacity');
+  },
+  setGrid(grid,values,field){
+    this._grid=grid;this._values=values;this._field=field;
+    if(this._map)this._reset();
+  },
+  _reset(){
+    if(!this._map||!this._canvas||!this._grid||!this._values)return;
+    const map=this._map,gl=this._gl,size=map.getSize(),dpr=Math.min(window.devicePixelRatio||1,2);
+    const origin=map.containerPointToLayerPoint([0,0]);
+    L.DomUtil.setPosition(this._canvas,origin);
+    this._canvas.width=Math.max(1,Math.round(size.x*dpr));
+    this._canvas.height=Math.max(1,Math.round(size.y*dpr));
+    this._canvas.style.width=size.x+'px';this._canvas.style.height=size.y+'px';
+    gl.viewport(0,0,this._canvas.width,this._canvas.height);
+    const w=Number(this._grid.width),h=Number(this._grid.height);
+    const lats=this._grid.corner_lats,lons=this._grid.corner_lons;
+    if(!Number.isInteger(w)||!Number.isInteger(h)||!Array.isArray(lats)||!Array.isArray(lons)||lats.length<(w+1)*(h+1)||lons.length<(w+1)*(h+1))throw new Error('Invalid native model grid geometry.');
+    const vertices=new Float32Array(w*h*6*4);
+    let n=0;
+    const add=(x,y,u,v)=>{vertices[n++]=x*dpr;vertices[n++]=y*dpr;vertices[n++]=u;vertices[n++]=v};
+    const corners=(x,y)=>{
+      const i=y*(w+1)+x;
+      const p=map.latLngToLayerPoint([lats[i],lons[i]]);
+      return [p.x-origin.x,p.y-origin.y];
+    };
+    for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+      const a=corners(x,y),b=corners(x+1,y),c=corners(x+1,y+1),d=corners(x,y+1);
+      const u=(x+.5)/w,v=(y+.5)/h;
+      add(a[0],a[1],u,v);add(b[0],b[1],u,v);add(c[0],c[1],u,v);
+      add(a[0],a[1],u,v);add(c[0],c[1],u,v);add(d[0],d[1],u,v);
+    }
+    gl.useProgram(this._program);
+    gl.bindBuffer(gl.ARRAY_BUFFER,this._buffer);
+    gl.bufferData(gl.ARRAY_BUFFER,vertices,gl.DYNAMIC_DRAW);
+    gl.enableVertexAttribArray(this._aPosition);gl.vertexAttribPointer(this._aPosition,2,gl.FLOAT,false,16,0);
+    gl.enableVertexAttribArray(this._aUv);gl.vertexAttribPointer(this._aUv,2,gl.FLOAT,false,16,8);
+    const lo=Number(this._field?.lo??0),hi=Number(this._field?.hi??100),span=hi-lo||1;
+    const pixels=new Uint8Array(w*h*4);
+    for(let i=0;i<w*h;i++){
+      const value=Number(this._values[i]),t=Number.isFinite(value)?Math.max(0,Math.min(1,(value-lo)/span)):0;
+      const q=Math.round(t*255),k=i*4;
+      pixels[k]=q;pixels[k+1]=q;pixels[k+2]=q;pixels[k+3]=Number.isFinite(value)?255:0;
+    }
+    gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,this._texture);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT,1);
+    gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,w,h,0,gl.RGBA,gl.UNSIGNED_BYTE,pixels);
+    gl.uniform2f(this._uResolution,this._canvas.width,this._canvas.height);
+    gl.uniform1f(this._uLo,lo);gl.uniform1f(this._uHi,hi);gl.uniform1f(this._uOpacity,.88);
+    gl.uniform1i(gl.getUniformLocation(this._program,'u_values'),0);
+    gl.disable(gl.DEPTH_TEST);gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);
+    gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.drawArrays(gl.TRIANGLES,0,w*h*6);
+  }
+});
 const modelSelect=document.getElementById('modelSelect');
 const modelVariable=document.getElementById('modelVariable');
 const modelLead=document.getElementById('modelLead');
@@ -431,53 +561,13 @@ async function modelFetchValues(url){
   for(const key of ['values','data','grid','v','field'])if(Array.isArray(parsed?.[key]))return parsed[key];
   throw new Error('Unrecognized model grid JSON structure.');
 }
-function modelValueColor(value,lo,hi){
-  const t=Math.max(0,Math.min(1,(value-lo)/(hi-lo||1)));
-  const stops=[[0,[34,45,120]],[.18,[35,105,190]],[.36,[30,160,160]],[.52,[70,175,75]],[.68,[220,205,45]],[.82,[235,120,35]],[.93,[205,45,45]],[1,[245,235,245]]];
-  let i=1;while(i<stops.length&&t>stops[i][0])i++;
-  const a=stops[i-1],b=stops[Math.min(i,stops.length-1)],f=(t-a[0])/(b[0]-a[0]||1);
-  const c=a[1].map((v,j)=>Math.round(v+(b[1][j]-v)*f));
-  return 'rgba('+c[0]+','+c[1]+','+c[2]+',0.88)';
-}
 function modelDraw(){
   if(!modelMode||!modelGrid||!modelValues||!modelField)return;
-  const size=map.getSize();
-  if(!modelDrawCanvas){
-    modelDrawCanvas=document.createElement('canvas');
-    modelDrawCanvas.className='model-grid-canvas';
-    modelDrawCanvas.style.position='absolute';
-    modelDrawCanvas.style.left='0';modelDrawCanvas.style.top='0';
-    modelDrawCanvas.style.pointerEvents='none';
-    modelDrawContext=modelDrawCanvas.getContext('2d',{alpha:true});
-    modelGridLayer.addLayer(L.layerGroup());
-    map.getPanes().overlayPane.appendChild(modelDrawCanvas);
-  }
-  const dpr=Math.min(window.devicePixelRatio||1,2);
-  modelDrawCanvas.width=Math.round(size.x*dpr);modelDrawCanvas.height=Math.round(size.y*dpr);
-  modelDrawCanvas.style.width=size.x+'px';modelDrawCanvas.style.height=size.y+'px';
-  modelDrawContext.setTransform(dpr,0,0,dpr,0,0);
-  modelDrawContext.clearRect(0,0,size.x,size.y);
-  const w=modelGrid.width,h=modelGrid.height,cols=w+1;
-  const lats=modelGrid.corner_lats,lons=modelGrid.corner_lons;
-  if(!Array.isArray(lats)||!Array.isArray(lons)||lats.length<(w+1)*(h+1)||lons.length<(w+1)*(h+1))throw new Error('Grid corner coordinates do not match grid dimensions.');
-  const lo=Number(modelField.lo??0),hi=Number(modelField.hi??100);
-  const values=modelValues;
-  for(let y=0;y<h;y++)for(let x=0;x<w;x++){
-    const k=y*w+x,v=Number(values[k]);
-    if(!Number.isFinite(v))continue;
-    const p0=y*cols+x,p1=p0+1,p2=p0+cols+1,p3=p0+cols;
-    const points=[p0,p1,p2,p3].map(i=>map.latLngToContainerPoint([lats[i],lons[i]]));
-    if(points.every(p=>p.x< -20||p.x>size.x+20||p.y< -20||p.y>size.y+20))continue;
-    modelDrawContext.beginPath();
-    modelDrawContext.moveTo(points[0].x,points[0].y);
-    for(let j=1;j<4;j++)modelDrawContext.lineTo(points[j].x,points[j].y);
-    modelDrawContext.closePath();
-    modelDrawContext.fillStyle=modelValueColor(v,lo,hi);
-    modelDrawContext.fill();
-  }
+  modelGridLayer.setGrid(modelGrid,modelValues,modelField);
 }
 function modelClearCanvas(){
-  if(modelDrawCanvas){modelDrawCanvas.remove();modelDrawCanvas=null;modelDrawContext=null}
+  if(map.hasLayer(modelGridLayer))modelGridLayer.clearGrid?.();
+  modelGridLayer._grid=null;modelGridLayer._values=null;modelGridLayer._field=null;
 }
 async function loadModel(name){
   const token=++modelFetchToken;
@@ -541,7 +631,7 @@ async function loadModelField(){
     modelStatus.textContent='Field load failed: '+error.message;
   }
 }
-map.on('moveend zoomend resize',()=>{if(modelMode&&modelValues)modelDraw()});
+map.on('zoomend resize',()=>{if(modelMode&&modelValues)modelDraw()});
 // ALERTCalifornia public camera layer.
 // Camera locations and latest image URLs come from its public ArcGIS FeatureServer.
 // No API key is required for this read-only feature-layer query.
