@@ -30,7 +30,7 @@ button:hover{background:#ffffff20}
 .camera-marker{width:12px;height:12px;border-radius:50%;background:#ffcf40;border:2px solid #222;box-shadow:0 0 4px #000}
 .camera-marker.offline{background:#888}
 .mping-icon-marker{background:transparent;border:0}
-.mping-icon-marker img{display:block;width:26px;height:26px;object-fit:contain;filter:drop-shadow(0 1px 2px #000b);user-select:none;-webkit-user-drag:none}
+.mping-icon-marker img{display:block;width:26px;height:26px;object-fit:contain;user-select:none;-webkit-user-drag:none}
 .lsr-icon-marker{background:transparent;border:0}
 .lsr-icon-marker img{display:block;width:28px;height:28px;object-fit:contain;filter:drop-shadow(0 1px 2px #000b);user-select:none;-webkit-user-drag:none}
 #cameraPanel{display:none;position:absolute;z-index:1200;left:10px;top:10px;bottom:10px;width:min(430px,calc(100vw - 20px));max-height:calc(100vh - 20px);box-sizing:border-box;background:#202326;color:#fff;border:1px solid #555;box-shadow:0 2px 12px #0009;overflow:hidden}
@@ -48,6 +48,21 @@ button:hover{background:#ffffff20}
 #cameraMode{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;background:#444;border:1px solid #666;border-radius:2px;font-size:16px;padding:9px}
 #cameraMode:disabled{opacity:.45;cursor:not-allowed}
 #cameraCredit{font-size:10px;color:#aaa;text-align:center;margin-top:7px}
+body.light-theme{background:#f2f3f5;color:#202326}
+body.light-theme #map{background:#e8eaed}
+body.light-theme #controls,body.light-theme #drawer{background:#f8f9fbf2;color:#202326;box-shadow:0 1px 8px #0003}
+body.light-theme button{color:#202326}
+body.light-theme button:hover{background:#00000012}
+body.light-theme .product.active{background:#00000012}
+body.light-theme .drawer-heading{color:#62676d}
+body.light-theme .layer-note,body.light-theme #cameraStatus{color:#555}
+body.light-theme #status{color:#202326;background:#ffffffd9}
+body.light-theme #cameraPanel{background:#f7f8fa;color:#202326;border-color:#aaa}
+body.light-theme #cameraPanelHeader,body.light-theme #cameraInfo,body.light-theme #cameraFooter{background:#e7e9ed;color:#202326}
+body.light-theme #cameraInfo,body.light-theme #cameraCredit{color:#555}
+body.light-theme #cameraMessage{color:#333}
+body.light-theme #cameraMode{background:#ddd;border-color:#aaa;color:#202326}
+body.light-theme .leaflet-control-attribution{background:#ffffffc9;color:#333}
 @media(max-width:520px){#cameraPanel{width:calc(100vw - 20px)}}
 </style>
 </head>
@@ -62,6 +77,11 @@ button:hover{background:#ffffff20}
   <button class="product" data-product="composite">Composite Reflectivity</button>
   <button class="product" data-product="ptype">Precipitation Type</button>
   <button class="product" data-product="tops">Echo Tops</button>
+  <div class="drawer-heading">Appearance</div>
+  <div id="themeChoices" style="display:flex;gap:8px;padding:7px 16px 12px">
+    <button type="button" class="theme-choice active" data-theme="dark" style="flex:1;font-size:15px;border:1px solid #666;border-radius:3px;padding:8px">Dark</button>
+    <button type="button" class="theme-choice" data-theme="light" style="flex:1;font-size:15px;border:1px solid #666;border-radius:3px;padding:8px">Light</button>
+  </div>
   <div class="drawer-heading">Map layers</div>
   <label class="layer-option"><input type="checkbox" id="webcamToggle"><span>ALERTCalifornia Cameras</span></label>
   <div class="layer-note">Public camera locations and latest available images. Select a marker to open its camera panel.</div>
@@ -103,9 +123,29 @@ button:hover{background:#ffffff20}
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script>
 const map=L.map('map',{zoomControl:true,preferCanvas:true}).setView([39.2,-98.5],4);
-L.tileLayer('https://api.maptiler.com/maps/streets-v2-dark/{z}/{x}/{y}.png?key=BWnaTi4zS1Ltf0L1UPmr',{
-  tileSize:256,minZoom:0,maxZoom:20,attribution:'© MapTiler © OpenStreetMap contributors'
-}).addTo(map);
+const MAPTILER_KEY='BWnaTi4zS1Ltf0L1UPmr';
+const basemaps={
+  dark:L.tileLayer('https://api.maptiler.com/maps/streets-v2-dark/{z}/{x}/{y}.png?key='+MAPTILER_KEY,{tileSize:256,minZoom:0,maxZoom:20,attribution:'© MapTiler © OpenStreetMap contributors'}),
+  light:L.tileLayer('https://api.maptiler.com/maps/streets-v2/{z}/{x}/{y}.png?key='+MAPTILER_KEY,{tileSize:256,minZoom:0,maxZoom:20,attribution:'© MapTiler © OpenStreetMap contributors'})
+};
+let currentTheme='dark';
+basemaps.dark.addTo(map);
+function setTheme(theme){
+  if(theme!=='dark'&&theme!=='light')return;
+  currentTheme=theme;
+  const old=theme==='dark'?basemaps.light:basemaps.dark;
+  const next=basemaps[theme];
+  if(map.hasLayer(old))map.removeLayer(old);
+  if(!map.hasLayer(next))next.addTo(map);
+  document.body.classList.toggle('light-theme',theme==='light');
+  document.querySelectorAll('.theme-choice').forEach(button=>{
+    const active=button.dataset.theme===theme;
+    button.classList.toggle('active',active);
+    button.style.background=active?(theme==='dark'?'#555':'#d8d8d8'):'transparent';
+    button.style.color=theme==='dark'?'#fff':'#222';
+    button.style.borderColor=theme==='dark'?'#777':'#aaa';
+  });
+}
 
 // NOAA MRMS time-enabled ImageServer. The service accepts epoch milliseconds (UTC).
 const radarTimeUrl='https://mapservices.weather.noaa.gov/eventdriven/rest/services/radar/radar_base_reflectivity_time/ImageServer/WMSServer';
@@ -162,6 +202,10 @@ document.getElementById('last').onclick=()=>{stop();updateFrame(19)};
 playButton.onclick=()=>playing?stop():start();
 document.getElementById('openDrawer').onclick=()=>drawer.classList.add('open');
 document.getElementById('drawerToggle').onclick=()=>drawer.classList.remove('open');
+document.querySelectorAll('.theme-choice').forEach(button=>{
+  button.addEventListener('click',()=>setTheme(button.dataset.theme));
+});
+setTheme('dark');
 
 document.querySelectorAll('.product').forEach(button=>button.addEventListener('click',()=>{
   document.querySelectorAll('.product').forEach(b=>b.classList.remove('active'));
