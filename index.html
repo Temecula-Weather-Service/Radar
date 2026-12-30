@@ -29,6 +29,8 @@ button:hover{background:#ffffff20}
 .leaflet-control-attribution{font-size:9px!important}
 .camera-marker{width:12px;height:12px;border-radius:50%;background:#ffcf40;border:2px solid #222;box-shadow:0 0 4px #000}
 .camera-marker.offline{background:#888}
+.mping-icon-marker{background:transparent;border:0}
+.mping-icon-marker img{display:block;width:26px;height:26px;object-fit:contain;filter:drop-shadow(0 1px 2px #000b);user-select:none;-webkit-user-drag:none}
 #cameraPanel{display:none;position:absolute;z-index:1200;left:10px;top:10px;bottom:10px;width:min(430px,calc(100vw - 20px));max-height:calc(100vh - 20px);box-sizing:border-box;background:#202326;color:#fff;border:1px solid #555;box-shadow:0 2px 12px #0009;overflow:hidden}
 #cameraPanel.open{display:flex;flex-direction:column}
 #cameraPanelHeader{display:flex;align-items:flex-start;gap:8px;padding:12px 12px 8px;background:#292d30;flex:0 0 auto}
@@ -336,18 +338,33 @@ setInterval(()=>fetchCameras(),300000);
 const MPING_GEOJSON_URL='https://mping-proxy.elliotsimovieproductions.workers.dev/';
 const mpingToggle=document.getElementById('mpingToggle');
 const mpingStatus=document.getElementById('mpingStatus');
-function mpingColor(props){
-  const category=safeText(props.category).toLowerCase();
-  const description=safeText(props.description).toLowerCase();
+// Reuse the custom PNG mPING symbols from the original TW1 Analyst map.
+// Leaflet displays these as ordinary image markers, so the images do not need
+// MapLibre's map.loadImage()/addImage() API or cross-origin canvas access.
+const MPING_ICON_BASE='https://tw1analyst.pages.dev/icons/';
+const MPING_ICONS={
+  none:'mping_none.png',
+  windGust:'mping_non_tstm_wnd_gst.png',
+  rain:'mping_rain.png',
+  snow:'mping_snow.png',
+  stormDamage:'mping_tstm_damage.png',
+  windDamage:'mping_tstm_wnd_damage.png',
+  stormGust:'mping_tstm_wnd_gst.png',
+  hail:'mping_hail.png'
+};
+function mpingIconFile(props){
+  const category=safeText(props.category).trim().toLowerCase();
+  const description=safeText(props.description).trim().toLowerCase();
   const text=category+' '+description;
-  if(/hail|ice pellet|sleet/.test(text))return '#b58cff';
-  if(/snow|flurr/.test(text))return '#8bd5ff';
-  if(/rain|drizzle/.test(text))return '#55d68b';
-  if(/fog|visibility|smoke|haze/.test(text))return '#f4a7d5';
-  if(/wind|damage|funnel|tornado/.test(text))return '#ff8b58';
-  if(/thunder|lightning/.test(text))return '#ffdf55';
-  if(/ice|freezing/.test(text))return '#67d9e8';
-  return '#f5d547';
+  if(category==='storm damage'||/tstm dmg|thunderstorm damage/.test(text))return MPING_ICONS.stormDamage;
+  if(category==='tstm wnd dmg'||/thunderstorm wind damage/.test(text))return MPING_ICONS.windDamage;
+  if(category==='tstm wnd gst'||/thunderstorm wind gust/.test(text))return MPING_ICONS.stormGust;
+  if(category==='non-tstm wnd gst'||category==='high sust winds'||/non-thunderstorm wind gust/.test(text))return MPING_ICONS.windGust;
+  if(category==='hail'||/\bhail\b/.test(text))return MPING_ICONS.hail;
+  if(category==='snow'||/\bsnow\b|flurr/.test(text))return MPING_ICONS.snow;
+  if(category==='rain/snow'||category==='rain'||category==='drizzle'||/\brain\b|drizzle/.test(text))return MPING_ICONS.rain;
+  if(category==='test'||category==='none')return MPING_ICONS.none;
+  return MPING_ICONS.none;
 }
 function formatMpingTime(value){
   if(!value)return 'Time unavailable';
@@ -356,10 +373,16 @@ function formatMpingTime(value){
 }
 const mpingLayer=L.geoJSON(null,{
   pointToLayer:(feature,latlng)=>{
-    const fill=mpingColor(feature.properties||{});
-    return L.circleMarker(latlng,{radius:7,color:'#16191b',weight:1.5,fillColor:fill,fillOpacity:0.95});
+    const file=mpingIconFile(feature.properties||{});
+    const label=safeText(feature.properties?.category||'mPING report');
+    const icon=L.divIcon({
+      className:'mping-icon-marker',
+      html:'<img src="'+MPING_ICON_BASE+file+'" alt="'+label.replace(/&/g,'&amp;').replace(/"/g,'&quot;')+'" width="26" height="26" draggable="false">',
+      iconSize:[26,26],
+      iconAnchor:[13,13]
+    });
+    return L.marker(latlng,{icon,keyboard:true,title:label});
   },
-  style:feature=>({color:mpingColor(feature.properties||{}),weight:2,fillColor:mpingColor(feature.properties||{}),fillOpacity:0.18}),
   onEachFeature:(feature,layer)=>{
     const props=feature.properties||{};
     const category=safeText(props.category||'Weather report');
