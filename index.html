@@ -59,8 +59,8 @@ button:hover{background:#ffffff20}
   <button class="product" data-product="ptype">Precipitation Type</button>
   <button class="product" data-product="tops">Echo Tops</button>
   <div class="drawer-heading">Map layers</div>
-  <label class="layer-option"><input type="checkbox" id="webcamToggle"><span>ALERTWest Webcams</span></label>
-  <div class="layer-note">Public camera locations. Select a marker to open its image panel.</div>
+  <label class="layer-option"><input type="checkbox" id="webcamToggle"><span>ALERTCalifornia Cameras</span></label>
+  <div class="layer-note">Public camera locations and latest available images. Select a marker to open its camera panel.</div>
   <div id="cameraStatus">Webcam layer is off.</div>
 </div>
 
@@ -72,8 +72,8 @@ button:hover{background:#ffffff20}
   <div id="cameraInfo"></div>
   <div id="cameraImageWrap"><div id="cameraMessage">Loading camera image…</div></div>
   <div id="cameraFooter">
-    <button id="cameraMode" type="button"><span>360</span></button>
-    <div id="cameraCredit">Camera imagery provided by ALERTWest.</div>
+    <button id="cameraMode" type="button"><span>Open 360° viewer ↗</span></button>
+    <div id="cameraCredit">Imagery: ALERTCalifornia | UC San Diego</div>
   </div>
 </div>
 
@@ -169,11 +169,12 @@ document.querySelectorAll('.product').forEach(button=>button.addEventListener('c
   }
 }));
 
-// ALERTWest public camera metadata API. Do not put private API keys in this public page.
-// ALERTWest documents /api/getCameraDataByLoc and /sapi/panoCropper/request.
-const ALERTWEST_DATA_URL='https://alertwest.live/api/getCameraDataByLoc';
-const ALERTWEST_PANO_URL='https://alertwest.live/sapi/panoCropper/request';
-const ALERTWEST_API_KEY=''; // Leave blank unless ALERTWest issues a public-use key; never commit a private key.
+// ALERTCalifornia public camera layer.
+// Camera locations and latest image URLs come from its public ArcGIS FeatureServer.
+// No API key is required for this read-only feature-layer query.
+const ALERTCA_LAYER_URL='https://services8.arcgis.com/X84q166Srnyl4JMV/ArcGIS/rest/services/ALERTCalifornia_Camera_Feed/FeatureServer/0';
+const ALERTCA_QUERY_URL=ALERTCA_LAYER_URL+'/query';
+const ALERTCA_VIEWER_URL='https://cameras.alertcalifornia.org/';
 const webcamLayer=L.layerGroup();
 const webcamToggle=document.getElementById('webcamToggle');
 const cameraStatus=document.getElementById('cameraStatus');
@@ -182,159 +183,150 @@ const cameraTitle=document.getElementById('cameraTitle');
 const cameraInfo=document.getElementById('cameraInfo');
 const cameraImageWrap=document.getElementById('cameraImageWrap');
 const cameraMode=document.getElementById('cameraMode');
-let camerasById=new Map(),selectedCamera=null,cameraRefresh=null,selectedImageTimer=null;
-let panoMode=false,panoAzimuth=0,dragStartX=0,dragStartAzimuth=0,lastPanoRequest=0,panoRequestTimer=null;
-let cameraFetchBusy=false;
+let camerasById=new Map(),selectedCamera=null,selectedImageTimer=null;
+let cameraFetchBusy=false,lastCameraFetch=0;
 
 function safeText(v){return String(v??'')}
 function escapeHtml(v){return safeText(v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
-function keyValue(obj,keyName){return obj&&obj.key&&obj.key[keyName]?obj.key[keyName]:keyName}
-function parseLegacyCameraData(payload){
-  const data=payload&&payload.data?payload.data:{};
-  const cams=data.cams&&data.cams.data?data.cams.data:[];
-  const locs=data.locs&&data.locs.data?data.locs.data:[];
-  const locations=new Map(locs.map(l=>[String(l.id),l]));
-  return cams.filter(c=>Number(c.pv)!==1).map(c=>{
-    const loc=locations.get(String(c.lid))||{};
-    const filename=safeText(c.img);
-    const match=filename.match(/_(\d{10})_/);
-    const seconds=match?Number(match[1]):0;
-    const date=seconds?new Date(seconds*1000):null;
-    const yyyy=date?String(date.getUTCFullYear()):'';
-    const mm=date?String(date.getUTCMonth()+1).padStart(2,'0'):'';
-    const dd=date?String(date.getUTCDate()).padStart(2,'0'):'';
-    const imageUrl=(c.id&&filename&&date)?'https://img.cdn.prod.alertwest.com/data/img/'+encodeURIComponent(c.id)+'/'+yyyy+'/'+mm+'/'+dd+'/'+encodeURIComponent(filename):'';
-    return {id:String(c.id),name:c.cn||c.hn||('Camera '+c.id),lat:Number(loc.lat),lon:Number(loc.lon),
-      state:loc.st||c.st||'',county:c.co||'',offline:Number(c.off)===1,imageUrl,imageTime:seconds?new Date(seconds*1000):null,
-      panoAvailable:Number(c.ptz)===1,pan:Number(c.p)||0,source:c};
-  }).filter(c=>Number.isFinite(c.lat)&&Number.isFinite(c.lon)&&c.lat>=-90&&c.lat<=90&&c.lon>=-180&&c.lon<=180);
+function validHttpUrl(value){
+  try{const u=new URL(value);return u.protocol==='https:'||u.protocol==='http:'?u.href:''}catch{return ''}
+}
+function cameraFromFeature(feature){
+  const a=feature.attributes||{},g=feature.geometry||{};
+  const imageUrl=validHttpUrl(a.imageURL);
+  const cameraUrl=validHttpUrl(a.cameraURL)||validHttpUrl(a.networkURL)||ALERTCA_VIEWER_URL;
+  const viewTime=a.viewTime||'';
+  return {
+    id:String(a.OBJECTID??a.siteId??a.cameraName??''),
+    name:a.cameraName||('ALERTCalifornia camera '+(a.OBJECTID??'')),
+    lat:Number(g.y),lon:Number(g.x),county:a.county||'',
+    online:String(a.isOnline||'').toLowerCase()==='online',
+    active:String(a.isActive||'').toLowerCase(),
+    imageUrl,cameraUrl,pan:Number(a.positionPan)||0,viewTime,
+    source:a
+  };
+}
+async function queryCameraPage(offset){
+  const params=new URLSearchParams({
+    where:'1=1',
+    outFields:'OBJECTID,cameraName,siteId,isActive,isOnline,county,cameraURL,networkURL,positionPan,positionTilt,viewZoomScale,viewTime,imageURL',
+    returnGeometry:'true',outSR:'4326',f:'json',
+    resultRecordCount:'50',resultOffset:String(offset),orderByFields:'OBJECTID ASC'
+  });
+  const response=await fetch(ALERTCA_QUERY_URL+'?'+params.toString(),{cache:'no-store'});
+  if(!response.ok)throw new Error('Camera service returned HTTP '+response.status);
+  const payload=await response.json();
+  if(payload.error)throw new Error(payload.error.message||'ArcGIS camera query failed');
+  return payload;
+}
+async function fetchCameras(){
+  if(cameraFetchBusy)return;
+  cameraFetchBusy=true;
+  cameraStatus.textContent='Loading ALERTCalifornia camera locations…';
+  try{
+    const all=[];
+    let offset=0,hasMore=true;
+    while(hasMore){
+      const page=await queryCameraPage(offset);
+      const features=page.features||[];
+      all.push(...features.map(cameraFromFeature).filter(c=>
+        c.id&&Number.isFinite(c.lat)&&Number.isFinite(c.lon)&&
+        c.lat>=-90&&c.lat<=90&&c.lon>=-180&&c.lon<=180
+      ));
+      offset+=features.length;
+      hasMore=features.length===50&&(page.exceededTransferLimit===true||features.length===50);
+      if(!features.length||offset>=5000)hasMore=false;
+    }
+    if(!all.length)throw new Error('No camera records were returned');
+    addCameraMarkers(all);
+    lastCameraFetch=Date.now();
+    if(selectedCamera&&camerasById.has(selectedCamera.id)){
+      selectedCamera=camerasById.get(selectedCamera.id);
+      refreshSelectedImage();
+    }
+  }catch(error){
+    console.error('ALERTCalifornia camera layer:',error);
+    cameraStatus.textContent='Unable to load ALERTCalifornia cameras: '+error.message;
+  }finally{cameraFetchBusy=false}
 }
 function addCameraMarkers(cameras){
   webcamLayer.clearLayers();camerasById=new Map();
   cameras.forEach(camera=>{
     camerasById.set(camera.id,camera);
     const marker=L.marker([camera.lat,camera.lon],{
-      icon:L.divIcon({className:'',html:'<div class="camera-marker '+(camera.offline?'offline':'')+'"></div>',iconSize:[16,16],iconAnchor:[8,8]})
+      icon:L.divIcon({className:'',html:'<div class="camera-marker '+(camera.online?'':'offline')+'"></div>',iconSize:[16,16],iconAnchor:[8,8]})
     });
+    marker.bindTooltip(escapeHtml(camera.name));
     marker.on('click',()=>openCamera(camera.id));
     marker.addTo(webcamLayer);
   });
   if(webcamToggle.checked&&!map.hasLayer(webcamLayer))webcamLayer.addTo(map);
-  cameraStatus.textContent=cameras.length.toLocaleString()+' public cameras loaded · metadata refreshes every 5 minutes';
-}
-async function fetchCameras(){
-  if(cameraFetchBusy)return;cameraFetchBusy=true;
-  cameraStatus.textContent='Loading ALERTWest cameras…';
-  try{
-    const headers={'Accept':'application/json'};
-    if(ALERTWEST_API_KEY)headers['x-api-key']=ALERTWEST_API_KEY;
-    const response=await fetch(ALERTWEST_DATA_URL,{headers,cache:'no-store'});
-    if(!response.ok)throw new Error('HTTP '+response.status);
-    const payload=await response.json();
-    if(payload.code===0)throw new Error(payload.err||payload.str||'ALERTWest API returned an error');
-    const cameras=parseLegacyCameraData(payload);
-    if(!cameras.length)throw new Error('No public camera records were returned');
-    addCameraMarkers(cameras);
-    if(selectedCamera&&camerasById.has(selectedCamera.id)){
-      selectedCamera=camerasById.get(selectedCamera.id);
-      refreshSelectedImage();
-    }
-  }catch(error){
-    console.error('ALERTWest camera API:',error);
-    cameraStatus.textContent='Unable to load ALERTWest cameras: '+error.message+'. This API may require an ALERTWest-issued API key or proxy access.';
-  }finally{cameraFetchBusy=false}
+  cameraStatus.textContent=cameras.length.toLocaleString()+' cameras loaded · refreshes every 5 minutes';
 }
 function openCamera(id){
   const camera=camerasById.get(String(id));if(!camera)return;
-  selectedCamera=camera;panoMode=false;panoAzimuth=Number(camera.pan)||0;
+  selectedCamera=camera;
   cameraPanel.classList.add('open');
   cameraTitle.textContent=camera.name;
-  cameraInfo.textContent=[camera.county,camera.state].filter(Boolean).join(', ')+(camera.offline?' · Offline':' · Live camera');
-  cameraMode.disabled=!camera.panoAvailable;
-  cameraMode.innerHTML='<span>360</span>';
+  cameraInfo.textContent=[camera.county,'California',camera.online?'Online':'Offline',camera.viewTime].filter(Boolean).join(' · ');
+  cameraMode.disabled=false;
+  cameraMode.innerHTML='<span>Open 360° viewer ↗</span>';
   renderCameraImage();
   clearInterval(selectedImageTimer);
-  selectedImageTimer=setInterval(async()=>{await fetchCameras();refreshSelectedImage()},30000);
+  selectedImageTimer=setInterval(async()=>{
+    await fetchCameras();
+    if(selectedCamera&&selectedCamera.id===id)refreshSelectedImage();
+  },30000);
 }
 function renderCameraImage(){
   cameraImageWrap.innerHTML='';
-  const img=document.createElement('img');img.id='cameraImage';img.alt=selectedCamera?selectedCamera.name:'ALERTWest camera';
-  if(panoMode){
-    img.classList.add('panorama');
-    img.src=panoUrl(panoAzimuth);
-    img.draggable=false;
-    img.addEventListener('pointerdown',startPanDrag);
-    img.addEventListener('pointermove',movePanDrag);
-    img.addEventListener('pointerup',endPanDrag);
-    img.addEventListener('pointercancel',endPanDrag);
-  }else{
-    img.src=selectedCamera.imageUrl||'';
-    img.onerror=()=>showCameraMessage('Camera image could not be loaded.');
+  const camera=selectedCamera;
+  if(!camera||!camera.imageUrl){
+    showCameraMessage(camera&&!camera.online?'Camera is currently offline or has no current image.':'No direct image URL is currently available. Open the official camera viewer below.');
+    return;
   }
-  if(!img.src){showCameraMessage(selectedCamera.offline?'Camera is currently offline.':'No camera image is currently available.');return}
+  const img=document.createElement('img');
+  img.id='cameraImage';img.alt=camera.name;img.draggable=false;
+  img.src=camera.imageUrl+(camera.imageUrl.includes('?')?'&':'?')+'t='+Date.now();
+  img.onerror=()=>showCameraMessage('The latest camera image could not be loaded. Try the official camera viewer below.');
   cameraImageWrap.appendChild(img);
 }
-function showCameraMessage(message){cameraImageWrap.innerHTML='<div id="cameraMessage">'+escapeHtml(message)+'</div>'}
+function showCameraMessage(message){
+  cameraImageWrap.innerHTML='<div id="cameraMessage">'+escapeHtml(message)+'</div>';
+}
 function refreshSelectedImage(){
   if(!selectedCamera)return;
-  if(panoMode){requestPano(panoAzimuth);return}
-  const camera=camerasById.get(selectedCamera.id)||selectedCamera;
-  selectedCamera=camera;
+  const current=camerasById.get(selectedCamera.id)||selectedCamera;
+  selectedCamera=current;
+  cameraTitle.textContent=current.name;
+  cameraInfo.textContent=[current.county,'California',current.online?'Online':'Offline',current.viewTime].filter(Boolean).join(' · ');
   const img=document.getElementById('cameraImage');
-  if(camera.imageUrl){
-    if(img){img.src=camera.imageUrl+(camera.imageUrl.includes('?')?'&':'?')+'refresh='+Date.now()}
+  if(current.imageUrl){
+    if(img)img.src=current.imageUrl+(current.imageUrl.includes('?')?'&':'?')+'t='+Date.now();
     else renderCameraImage();
-  }else showCameraMessage(camera.offline?'Camera is currently offline.':'No camera image is currently available.');
+  }else renderCameraImage();
 }
-function panoUrl(azimuth){
-  const params=new URLSearchParams({camid:selectedCamera.id,azimuth:String(((azimuth%360)+360)%360),removeTicker:'false'});
-  return ALERTWEST_PANO_URL+'?'+params.toString();
-}
-function requestPano(azimuth){
-  const img=document.getElementById('cameraImage');if(!img||!selectedCamera)return;
-  const now=Date.now();if(now-lastPanoRequest<180){clearTimeout(panoRequestTimer);panoRequestTimer=setTimeout(()=>requestPano(azimuth),180-(now-lastPanoRequest));return}
-  lastPanoRequest=now;img.src=panoUrl(azimuth);
-}
-function startPanDrag(event){
-  if(!panoMode)return;
-  const img=event.currentTarget;dragStartX=event.clientX;dragStartAzimuth=panoAzimuth;
-  img.classList.add('dragging');img.setPointerCapture(event.pointerId);
-}
-function movePanDrag(event){
-  if(!panoMode||!event.currentTarget.classList.contains('dragging'))return;
-  const delta=event.clientX-dragStartX;
-  const width=Math.max(240,cameraImageWrap.clientWidth);
-  panoAzimuth=((dragStartAzimuth-delta/width*360)%360+360)%360;
-  requestPano(panoAzimuth);
-}
-function endPanDrag(event){event.currentTarget.classList.remove('dragging')}
 cameraMode.addEventListener('click',()=>{
-  if(!selectedCamera||!selectedCamera.panoAvailable)return;
-  panoMode=!panoMode;
-  if(panoMode){
-    cameraMode.innerHTML='<span aria-label="Camera">📷</span>';
-    renderCameraImage();
-  }else{
-    cameraMode.innerHTML='<span>360</span>';
-    renderCameraImage();
-  }
+  if(!selectedCamera)return;
+  const target=selectedCamera.cameraUrl||ALERTCA_VIEWER_URL;
+  window.open(target,'_blank','noopener,noreferrer');
 });
 document.getElementById('cameraClose').addEventListener('click',()=>{
-  cameraPanel.classList.remove('open');clearInterval(selectedImageTimer);selectedImageTimer=null;
-  selectedCamera=null;panoMode=false;
+  cameraPanel.classList.remove('open');
+  clearInterval(selectedImageTimer);selectedImageTimer=null;selectedCamera=null;
 });
 webcamToggle.addEventListener('change',()=>{
   if(webcamToggle.checked){
     if(webcamLayer.getLayers().length)webcamLayer.addTo(map);
     else fetchCameras();
-    document.getElementById('status').textContent='ALERTWest · Webcams';
+    document.getElementById('status').textContent='ALERTCalifornia · Cameras';
   }else{
     map.removeLayer(webcamLayer);
     document.getElementById('status').textContent=radarUsingFallback?'MRMS · Base Reflectivity (latest)':'MRMS · Base Reflectivity';
   }
 });
 fetchCameras();
-cameraRefresh=setInterval(fetchCameras,300000);
+setInterval(()=>fetchCameras(),300000);
 buildTimes();
 setInterval(buildTimes,300000);
 </script>
