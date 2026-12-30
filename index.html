@@ -19,6 +19,21 @@ button{border:0;color:white;background:transparent;font-size:25px;cursor:pointer
 button:hover{background:#ffffff20}
 #drawer{position:absolute;z-index:1001;right:0;bottom:114px;width:min(360px,100vw);background:#292929ef;color:#eee;padding:8px 0 12px;box-sizing:border-box;display:none;max-height:70vh;overflow:auto}
 #drawer.open{display:block}
+#modeSwitch{display:flex;gap:6px;padding:8px 12px 10px}
+#modeSwitch button{flex:1;font-size:15px;font-weight:bold;border:1px solid #777;border-radius:3px;padding:9px}
+#modeSwitch button.active{background:#555;color:#fff}
+#modelControls{display:none;padding:4px 12px 12px}
+#modelControls.active{display:block}
+#modelControls label{display:block;font-size:13px;color:#bbb;margin:9px 0 4px}
+#modelControls select{width:100%;box-sizing:border-box;background:#383838;color:#fff;border:1px solid #666;border-radius:3px;padding:9px;font-size:15px}
+#modelLead{width:100%;accent-color:#7774cf}
+#modelLeadLabel{font-size:13px;text-align:center;color:#ddd;padding:5px}
+#modelStatus{font-size:12px;color:#bbb;padding:5px 0;min-height:16px}
+.model-grid-canvas{pointer-events:none}
+body.light-theme #modeSwitch button{color:#222;border-color:#aaa}
+body.light-theme #modeSwitch button.active{background:#ddd;color:#111}
+body.light-theme #modelControls label,body.light-theme #modelLeadLabel,body.light-theme #modelStatus{color:#444}
+body.light-theme #modelControls select{background:#fff;color:#222;border-color:#aaa}
 #drawerToggle{display:block;width:100%;font-size:26px;line-height:25px;padding:0 0 8px}
 .product{display:block;width:100%;text-align:left;padding:10px 16px;font-size:18px;font-weight:bold}
 .product.active{background:#ffffff18}
@@ -74,11 +89,33 @@ body.light-theme .leaflet-control-attribution{background:#ffffffc9;color:#333}
 
 <div id="drawer">
   <button id="drawerToggle" aria-label="Close products">⌄</button>
+  <div id="modeSwitch">
+    <button type="button" class="active" data-mode="radar">Radar</button>
+    <button type="button" data-mode="models">Weather Models</button>
+  </div>
+  <div id="radarControls">
   <div class="drawer-heading">Radar products</div>
   <button class="product active" data-product="base">Base Reflectivity</button>
   <button class="product" data-product="composite">Composite Reflectivity</button>
   <button class="product" data-product="ptype">Precipitation Type</button>
   <button class="product" data-product="tops">Echo Tops</button>
+  </div>
+  <div id="modelControls">
+    <div class="drawer-heading">Weather model</div>
+    <label for="modelSelect">Model</label>
+    <select id="modelSelect">
+      <option value="FSCWRF">FSCWRF</option>
+      <option value="SCWRF">SCWRF</option>
+      <option value="HRVM">HRVM</option>
+      <option value="WCWRF">WCWRF</option>
+    </select>
+    <label for="modelVariable">Forecast field</label>
+    <select id="modelVariable"><option>Loading fields…</option></select>
+    <label for="modelLead">Forecast hour</label>
+    <input id="modelLead" type="range" min="0" max="0" value="0" step="1">
+    <div id="modelLeadLabel">Loading forecast…</div>
+    <div id="modelStatus">Choose a model to load its latest run.</div>
+  </div>
   <div class="drawer-heading">Appearance</div>
   <div id="themeChoices" style="display:flex;gap:8px;padding:7px 16px 12px">
     <button type="button" class="theme-choice active" data-theme="dark" style="flex:1;font-size:15px;border:1px solid #666;border-radius:3px;padding:8px">Dark</button>
@@ -227,6 +264,170 @@ const drawer=document.getElementById('drawer');
 document.querySelectorAll('.product').forEach(button=>{
   button.addEventListener('click',()=>selectRadarProduct(button.dataset.product));
 });
+// ModelData JSON grid renderer. It deliberately never requests the PNG map frames.
+// Grid cell corners are read from data/grid.json, so the native Lambert grid shape
+// is retained instead of stretching the model into a rectangular image.
+const MODELDATA_ROOT='https://models.temeculaweatherservice.com/';
+const modelGridLayer=L.layerGroup();
+let modelMode=false,modelRun=null,modelGrid=null,modelLayers=null,modelField=null,modelValues=null;
+let modelFetchToken=0,modelDrawCanvas=null,modelDrawContext=null;
+const modelSelect=document.getElementById('modelSelect');
+const modelVariable=document.getElementById('modelVariable');
+const modelLead=document.getElementById('modelLead');
+const modelLeadLabel=document.getElementById('modelLeadLabel');
+const modelStatus=document.getElementById('modelStatus');
+const radarControls=document.getElementById('radarControls');
+const modelControls=document.getElementById('modelControls');
+
+function modelSetMode(mode){
+  modelMode=mode==='models';
+  radarControls.style.display=modelMode?'none':'block';
+  modelControls.classList.toggle('active',modelMode);
+  document.querySelectorAll('#modeSwitch button').forEach(b=>b.classList.toggle('active',b.dataset.mode===(modelMode?'models':'radar')));
+  if(modelMode){
+    if(activeRadarLayer&&map.hasLayer(activeRadarLayer))map.removeLayer(activeRadarLayer);
+    document.getElementById('status').textContent='Weather Models · '+modelSelect.value;
+    if(!modelRun)loadModel(modelSelect.value);
+    else if(!map.hasLayer(modelGridLayer))modelGridLayer.addTo(map);
+  }else{
+    if(map.hasLayer(modelGridLayer))map.removeLayer(modelGridLayer);
+    if(activeRadarLayer&&!map.hasLayer(activeRadarLayer))activeRadarLayer.addTo(map);
+    document.getElementById('status').textContent='MRMS · '+radarProductNames[activeRadarProduct];
+  }
+}
+document.querySelectorAll('#modeSwitch button').forEach(b=>b.addEventListener('click',()=>modelSetMode(b.dataset.mode)));
+modelSelect.addEventListener('change',()=>loadModel(modelSelect.value));
+modelVariable.addEventListener('change',()=>loadModelField());
+modelLead.addEventListener('input',()=>loadModelField());
+
+async function modelFetchJson(url){
+  const response=await fetch(url,{cache:'no-store'});
+  if(!response.ok)throw new Error('HTTP '+response.status+' loading '+url);
+  return response.json();
+}
+async function modelFetchValues(url){
+  const response=await fetch(url,{cache:'no-store'});
+  if(!response.ok)throw new Error('HTTP '+response.status+' loading grid values');
+  const buffer=await response.arrayBuffer();
+  let bytes=buffer;
+  if(typeof DecompressionStream!=='undefined'){
+    try{bytes=await new Response(new Blob([buffer]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()}catch(e){throw new Error('Could not decompress model JSON.GZ: '+e.message)}
+  }else throw new Error('This browser does not support gzip decompression for model grids.');
+  const parsed=JSON.parse(new TextDecoder().decode(bytes));
+  if(Array.isArray(parsed))return parsed;
+  for(const key of ['values','data','grid','v','field'])if(Array.isArray(parsed?.[key]))return parsed[key];
+  throw new Error('Unrecognized model grid JSON structure.');
+}
+function modelValueColor(value,lo,hi){
+  const t=Math.max(0,Math.min(1,(value-lo)/(hi-lo||1)));
+  const stops=[[0,[34,45,120]],[.18,[35,105,190]],[.36,[30,160,160]],[.52,[70,175,75]],[.68,[220,205,45]],[.82,[235,120,35]],[.93,[205,45,45]],[1,[245,235,245]]];
+  let i=1;while(i<stops.length&&t>stops[i][0])i++;
+  const a=stops[i-1],b=stops[Math.min(i,stops.length-1)],f=(t-a[0])/(b[0]-a[0]||1);
+  const c=a[1].map((v,j)=>Math.round(v+(b[1][j]-v)*f));
+  return 'rgba('+c[0]+','+c[1]+','+c[2]+',0.88)';
+}
+function modelDraw(){
+  if(!modelMode||!modelGrid||!modelValues||!modelField)return;
+  const size=map.getSize();
+  if(!modelDrawCanvas){
+    modelDrawCanvas=document.createElement('canvas');
+    modelDrawCanvas.className='model-grid-canvas';
+    modelDrawCanvas.style.position='absolute';
+    modelDrawCanvas.style.left='0';modelDrawCanvas.style.top='0';
+    modelDrawCanvas.style.pointerEvents='none';
+    modelDrawContext=modelDrawCanvas.getContext('2d',{alpha:true});
+    modelGridLayer.addLayer(L.layerGroup());
+    map.getPanes().overlayPane.appendChild(modelDrawCanvas);
+  }
+  const dpr=Math.min(window.devicePixelRatio||1,2);
+  modelDrawCanvas.width=Math.round(size.x*dpr);modelDrawCanvas.height=Math.round(size.y*dpr);
+  modelDrawCanvas.style.width=size.x+'px';modelDrawCanvas.style.height=size.y+'px';
+  modelDrawContext.setTransform(dpr,0,0,dpr,0,0);
+  modelDrawContext.clearRect(0,0,size.x,size.y);
+  const w=modelGrid.width,h=modelGrid.height,cols=w+1;
+  const lats=modelGrid.corner_lats,lons=modelGrid.corner_lons;
+  if(!Array.isArray(lats)||!Array.isArray(lons)||lats.length<(w+1)*(h+1)||lons.length<(w+1)*(h+1))throw new Error('Grid corner coordinates do not match grid dimensions.');
+  const lo=Number(modelField.lo??0),hi=Number(modelField.hi??100);
+  const values=modelValues;
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+    const k=y*w+x,v=Number(values[k]);
+    if(!Number.isFinite(v))continue;
+    const p0=y*cols+x,p1=p0+1,p2=p0+cols+1,p3=p0+cols;
+    const points=[p0,p1,p2,p3].map(i=>map.latLngToContainerPoint([lats[i],lons[i]]));
+    if(points.every(p=>p.x< -20||p.x>size.x+20||p.y< -20||p.y>size.y+20))continue;
+    modelDrawContext.beginPath();
+    modelDrawContext.moveTo(points[0].x,points[0].y);
+    for(let j=1;j<4;j++)modelDrawContext.lineTo(points[j].x,points[j].y);
+    modelDrawContext.closePath();
+    modelDrawContext.fillStyle=modelValueColor(v,lo,hi);
+    modelDrawContext.fill();
+  }
+}
+function modelClearCanvas(){
+  if(modelDrawCanvas){modelDrawCanvas.remove();modelDrawCanvas=null;modelDrawContext=null}
+}
+async function loadModel(name){
+  const token=++modelFetchToken;
+  modelRun=null;modelGrid=null;modelLayers=null;modelField=null;modelValues=null;
+  modelClearCanvas();
+  modelStatus.textContent='Loading '+name+' latest run…';
+  try{
+    const latest=await modelFetchJson(MODELDATA_ROOT+name+'/latest.json');
+    if(token!==modelFetchToken)return;
+    if(latest.status&&latest.status!=='complete')throw new Error('Latest model run is '+latest.status);
+    const path=String(latest.path||name+'/runs/'+latest.cycle+'/').replace(/^\/+|\/+$/g,'')+'/';
+    const [grid,layers]=await Promise.all([
+      modelFetchJson(MODELDATA_ROOT+path+'data/grid.json'),
+      modelFetchJson(MODELDATA_ROOT+path+'map/layers.json')
+    ]);
+    if(token!==modelFetchToken)return;
+    modelRun={name,latest,path};
+    modelGrid=grid;modelLayers=layers;
+    const entries=Object.entries(layers.layers||{});
+    if(!entries.length)throw new Error('No forecast fields found in layers.json');
+    modelVariable.innerHTML='';
+    entries.forEach(([label,field])=>{
+      const option=document.createElement('option');option.value=label;option.textContent=label;modelVariable.appendChild(option);
+    });
+    const preferred=entries.find(([label])=>/2m temperature/i.test(label))||entries[0];
+    modelVariable.value=preferred[0];
+    modelLead.min='0';modelLead.max=String(Math.max(0,(preferred[1].hours||[]).length-1));modelLead.value='0';
+    await loadModelField();
+    modelStatus.textContent=name+' · cycle '+latest.cycle+' · '+grid.width+' × '+grid.height+' native grid';
+    document.getElementById('status').textContent='Weather Models · '+name;
+    map.fitBounds([[Math.min(...grid.corner_lats),Math.min(...grid.corner_lons)],[Math.max(...grid.corner_lats),Math.max(...grid.corner_lons)]],{padding:[20,20]});
+  }catch(error){
+    if(token!==modelFetchToken)return;
+    modelStatus.textContent='Model load failed: '+error.message;
+    document.getElementById('status').textContent='Weather Models · data unavailable';
+  }
+}
+async function loadModelField(){
+  if(!modelRun||!modelLayers)return;
+  const label=modelVariable.value,field=modelLayers.layers?.[label];
+  if(!field)return;
+  const hours=field.hours||[];
+  const index=Math.max(0,Math.min(hours.length-1,Number(modelLead.value)||0));
+  modelLead.max=String(Math.max(0,hours.length-1));
+  const lead=Number(field.leads?.[String(index)]??hours[index]??index);
+  modelLeadLabel.textContent='Forecast hour '+lead+' · '+(modelRun.latest.cycle||'');
+  modelStatus.textContent='Loading '+label+'…';
+  const token=modelFetchToken;
+  try{
+    const values=await modelFetchValues(MODELDATA_ROOT+modelRun.path+'data/'+field.id+'_'+index+'.json.gz');
+    if(token!==modelFetchToken)return;
+    modelField=field;modelValues=values;
+    if(values.length!==modelGrid.width*modelGrid.height)throw new Error('Grid value count '+values.length+' does not match '+modelGrid.width+' × '+modelGrid.height);
+    modelClearCanvas();
+    modelDraw();
+    modelStatus.textContent=modelRun.name+' · '+label+' · F'+String(lead).padStart(2,'0');
+    document.getElementById('status').textContent='Weather Models · '+modelRun.name+' · '+label;
+  }catch(error){
+    if(token!==modelFetchToken)return;
+    modelStatus.textContent='Field load failed: '+error.message;
+  }
+}
+map.on('moveend zoomend resize',()=>{if(modelMode&&modelValues)modelDraw()});
 // ALERTCalifornia public camera layer.
 // Camera locations and latest image URLs come from its public ArcGIS FeatureServer.
 // No API key is required for this read-only feature-layer query.
