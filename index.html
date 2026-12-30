@@ -158,6 +158,30 @@ const radarFallback=L.tileLayer.wms(radarLatestUrl,{
   layers:'3',format:'image/png',transparent:true,version:'1.3.0',
   opacity:0.88,tiled:true
 });
+
+// NOAA nowCOAST MRMS reflectivity mosaic. This is a live WMS layer,
+// separate from the time-enabled base-reflectivity layer above.
+const compositeRadarUrl='https://nowcoast.noaa.gov/geoserver/observations/weather_radar/ows';
+const compositeRadar=L.tileLayer.wms(compositeRadarUrl,{
+  layers:'conus_base_reflectivity_mosaic',
+  styles:'',
+  format:'image/png',
+  transparent:true,
+  version:'1.1.1',
+  opacity:0.90,
+  tiled:true
+});
+let activeRadarProduct='base';
+compositeRadar.on('tileerror',()=>{
+  if(activeRadarProduct==='composite'){
+    document.getElementById('status').textContent='MRMS · Composite Reflectivity (service error)';
+  }
+});
+compositeRadar.on('load',()=>{
+  if(activeRadarProduct==='composite'){
+    document.getElementById('status').textContent='MRMS · Composite Reflectivity';
+  }
+});
 let radarUsingFallback=false;
 radar.on('tileerror',()=>{
   if(radarUsingFallback)return;
@@ -208,18 +232,36 @@ document.querySelectorAll('.theme-choice').forEach(button=>{
 setTheme('dark');
 
 document.querySelectorAll('.product').forEach(button=>button.addEventListener('click',()=>{
+  const product=button.dataset.product;
+  if(product==='ptype'||product==='tops'){
+    document.getElementById('status').textContent=button.textContent+' · not connected yet';
+    alert(button.textContent+' is not connected yet.');
+    return;
+  }
+
   document.querySelectorAll('.product').forEach(b=>b.classList.remove('active'));
   button.classList.add('active');
-  const product=button.dataset.product;
-  if(product==='base'){
-    if(radarUsingFallback){if(!map.hasLayer(radarFallback))radarFallback.addTo(map)}
-    else if(!map.hasLayer(radar))radar.addTo(map);
-    document.getElementById('status').textContent=radarUsingFallback?'MRMS · Base Reflectivity (latest)':'MRMS · Base Reflectivity';
+  activeRadarProduct=product;
+
+  if(product==='composite'){
+    if(map.hasLayer(radar))map.removeLayer(radar);
+    if(map.hasLayer(radarFallback))map.removeLayer(radarFallback);
+    if(!map.hasLayer(compositeRadar))compositeRadar.addTo(map);
+    document.getElementById('time').textContent='Live MRMS composite mosaic · updates as NOAA publishes new imagery';
+    document.getElementById('timeline').disabled=true;
+    document.querySelectorAll('#buttons button').forEach(b=>b.disabled=true);
+    document.getElementById('status').textContent='MRMS · Composite Reflectivity';
   }else{
-    document.getElementById('status').textContent=button.textContent+' · not connected yet';
-    alert(button.textContent+' is listed but is not connected yet.');
-    document.querySelector('[data-product="base"]').classList.add('active');
-    button.classList.remove('active');
+    if(map.hasLayer(compositeRadar))map.removeLayer(compositeRadar);
+    if(radarUsingFallback){
+      if(!map.hasLayer(radarFallback))radarFallback.addTo(map);
+    }else{
+      if(!map.hasLayer(radar))radar.addTo(map);
+    }
+    document.getElementById('timeline').disabled=false;
+    document.querySelectorAll('#buttons button').forEach(b=>b.disabled=false);
+    document.getElementById('status').textContent=radarUsingFallback?'MRMS · Base Reflectivity (latest)':'MRMS · Base Reflectivity';
+    updateFrame(Number(slider.value));
   }
 }));
 
