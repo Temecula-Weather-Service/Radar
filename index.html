@@ -44,7 +44,7 @@ body.light-theme #modelControls select{background:#fff;color:#222;border-color:#
 .layer-note{color:#bbb;font-size:11px;padding:0 16px 8px 44px}
 #cameraStatus{color:#bbb;font-size:11px;padding:5px 16px 0}
 #status{position:absolute;left:10px;bottom:10px;z-index:900;color:#ddd;background:#242424bd;padding:5px 8px;font-size:12px}
-.leaflet-control-attribution{font-size:9px!important}
+.maplibregl-ctrl-attrib{font-size:9px!important}
 .camera-marker{width:12px;height:12px;border-radius:50%;background:#ffcf40;border:2px solid #222;box-shadow:0 0 4px #000}
 .camera-marker.offline{background:#888}
 .mping-icon-marker{background:transparent;border:0}
@@ -80,7 +80,7 @@ body.light-theme #cameraPanelHeader,body.light-theme #cameraInfo,body.light-them
 body.light-theme #cameraInfo,body.light-theme #cameraCredit{color:#555}
 body.light-theme #cameraMessage{color:#333}
 body.light-theme #cameraMode{background:#ddd;border-color:#aaa;color:#202326}
-body.light-theme .leaflet-control-attribution{background:#ffffffc9;color:#333}
+body.light-theme .maplibregl-ctrl-attrib{background:#ffffffc9;color:#333}
 @media(max-width:520px){#cameraPanel{width:calc(100vw - 20px)}}
 
 /* Refined radar-console interface */
@@ -141,9 +141,9 @@ body{font-family:Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-ser
   background:#171c24e8;color:#e4edf7;font-size:11px;font-weight:650;
   box-shadow:0 4px 18px #0005;backdrop-filter:blur(10px)
 }
-.leaflet-bar,.leaflet-control-zoom{border:1px solid #ffffff25!important;border-radius:9px!important;overflow:hidden;box-shadow:0 4px 16px #0005!important}
-.leaflet-control-zoom a{background:#18212c!important;color:#e5edf7!important;border-bottom-color:#ffffff20!important}
-.leaflet-control-attribution{border-radius:6px 0 0 0;padding:2px 5px}
+.maplibregl-ctrl-group{border:1px solid #ffffff25!important;border-radius:9px!important;overflow:hidden;box-shadow:0 4px 16px #0005!important}
+.maplibregl-ctrl-group button{background:#18212c!important;color:#e5edf7!important;border-bottom-color:#ffffff20!important}
+.maplibregl-ctrl-attrib{border-radius:6px 0 0 0;padding:2px 5px}
 #cameraPanel{border:1px solid #ffffff25;border-radius:14px;box-shadow:0 18px 50px #0009;background:#171e28}
 #cameraPanelHeader,#cameraInfo,#cameraFooter{background:#202a37}
 #cameraPanelHeader{padding:14px}
@@ -275,7 +275,7 @@ map.addControl(new maplibregl.NavigationControl(),"top-left");
 map.addControl(new maplibregl.ScaleControl({unit:"imperial"}),"bottom-left");
 const sourceUrl=def=>def[2]+"?service=WMS&request=GetMap&version=1.1.1&layers="+def[0]+"&styles="+def[1]+"&format=image%2Fpng&transparent=true&srs=EPSG%3A3857&width=256&height=256&bbox={bbox-epsg-3857}";
 function radar(){if(!map.isStyleLoaded())return;const d=WMS[product];if(map.getLayer("mrms"))map.removeLayer("mrms");if(map.getSource("mrms"))map.removeSource("mrms");map.addSource("mrms",{type:"raster",tiles:[sourceUrl(d)],tileSize:256});if(mode==="radar")map.addLayer({id:"mrms",type:"raster",source:"mrms",paint:{"raster-opacity":.92,"raster-resampling":"nearest"}})}
-function setTheme(t){if(t===theme)return;theme=t;document.body.classList.toggle("light-theme",t==="light");map.setStyle("https://api.maptiler.com/maps/streets-v2"+(t==="dark"?"-dark":"")+"/style.json?key="+KEY)}
+document.querySelectorAll(".theme-choice").forEach(b=>b.addEventListener("click",()=>setTheme(b.dataset.theme)));\nfunction setTheme(t){if(t===theme)return;theme=t;document.body.classList.toggle("light-theme",t==="light");map.setStyle("https://api.maptiler.com/maps/streets-v2"+(t==="dark"?"-dark":"")+"/style.json?key="+KEY)}
 function selectProduct(p){if(!WMS[p])return;product=p;radar();document.querySelectorAll(".product").forEach(b=>b.classList.toggle("active",b.dataset.product===p));$("time").textContent="Live MRMS mosaic · latest available scan";$("status").textContent="MRMS · "+NAMES[p]}
 document.querySelectorAll(".product").forEach(b=>b.onclick=()=>selectProduct(b.dataset.product));
 const drawer=$("drawer"),opener=$("openDrawer"),closer=$("drawerToggle");
@@ -318,7 +318,7 @@ async function getGeo(url){const r=await fetch(url,{cache:"no-store",headers:{Ac
 async function loadPoints(k){const isM=k==="mping",url=isM?"https://mping-proxy.elliotsimovieproductions.workers.dev/":"https://mesonet.agron.iastate.edu/geojson/lsr.geojson?west=-125&east=-113&north=43.5&south=31&hours=48",status=$(isM?"mpingStatus":"lsrStatus");try{const data=await getGeo(url);if(isM)mpingData=data;else lsrData=data;clearMarkers(k);if(!$(isM?"mpingToggle":"lsrToggle").checked)return;for(const f of data.features){const c=f.geometry?.coordinates,p=f.properties||{};if(!c)continue;const title=isM?(p.category||"mPING report"):(p.typetext||p.type||"Local Storm Report");const props=isM?{Description:p.description,Reported:p.obtime,ID:p.id}:p;markerGroups[k].push(iconMarker(isM?mpingFile(p):lsrFile(p),c,title,props,isM?"mping-icon-marker":"lsr-icon-marker"))}status.textContent=data.features.length+" reports · refreshed"}catch(e){status.textContent="Unable to load: "+e.message}}
 $("mpingToggle").onchange=()=>{if($("mpingToggle").checked)loadPoints("mping");else clearMarkers("mping")};$("lsrToggle").onchange=()=>{if($("lsrToggle").checked)loadPoints("lsr");else clearMarkers("lsr")};
 function warningColor(p){const t=String(p.event||p.warning||p.type||"").toLowerCase();if(t.includes("tornado"))return"#ff00ff";if(t.includes("severe thunderstorm"))return"#ff1717";if(t.includes("flood"))return"#00cd00";if(t.includes("marine"))return"#ff8c00";if(/winter|blizzard|snow/.test(t))return"#ff69b4";if(t.includes("fire"))return"#ff8c00";if(t.includes("wind"))return"#c08040";return"#00fbff"}
-function setWarnings(id,data){if(map.getSource(id))map.getSource(id).setData(data);else map.addSource(id,{type:"geojson",data});if(!map.getLayer(id+"-fill"))map.addLayer({id:id+"-fill",type:"fill",source:id,paint:{"fill-color":["get","_color"],"fill-opacity":["get","_opacity"]}});if(!map.getLayer(id+"-line"))map.addLayer({id:id+"-line",type:"line",source:id,paint:{"line-color":["get","_color"],"line-width":2.5}});map.on("click",id+"-fill",e=>{const p=e.features[0].properties;new maplibregl.Popup().setLngLat(e.lngLat).setDOMContent(featurePopup(p.event||"Weather warning",p)).addTo(map)})}
+const warningClickBound=new Set();\nfunction setWarnings(id,data){if(map.getSource(id))map.getSource(id).setData(data);else map.addSource(id,{type:"geojson",data});if(!map.getLayer(id+"-fill"))map.addLayer({id:id+"-fill",type:"fill",source:id,paint:{"fill-color":["get","_color"],"fill-opacity":["get","_opacity"]}});if(!map.getLayer(id+"-line"))map.addLayer({id:id+"-line",type:"line",source:id,paint:{"line-color":["get","_color"],"line-width":2.5}});if(!warningClickBound.has(id)){map.on("click",id+"-fill",e=>{const p=e.features[0].properties;new maplibregl.Popup().setLngLat(e.lngLat).setDOMContent(featurePopup(p.event||"Weather warning",p)).addTo(map)});warningClickBound.add(id)}}
 async function loadWarnings(k){const nws=k==="nws",id=nws?"nws-alerts":"tws-alerts",url=nws?"https://api.weather.gov/alerts/active?status=actual&message_type=alert,update":"https://warnings.temeculaweatherservice.com/geojson/v1/warnings.geojson",el=$(nws?"nwsWarningsStatus":"twsWarningsStatus");try{const d=await getGeo(url);const data={...d,features:d.features.map(f=>({...f,properties:{...f.properties,_color:warningColor(f.properties||{}),_opacity:String(f.properties?.event||"").toLowerCase().includes("watch") ? .14 : .24}}))};if(nws)nwsData=data;else twsData=data;if(map.isStyleLoaded()&&$(nws?"nwsWarningsToggle":"twsWarningsToggle").checked)setWarnings(id,data);el.textContent=d.features.length+" active warnings"}catch(e){el.textContent="Unable to load warnings: "+e.message}}
 $("nwsWarningsToggle").onchange=()=>{if($("nwsWarningsToggle").checked)loadWarnings("nws");else{if(map.getLayer("nws-alerts-fill"))map.removeLayer("nws-alerts-fill");if(map.getLayer("nws-alerts-line"))map.removeLayer("nws-alerts-line")}};
 $("twsWarningsToggle").onchange=()=>{if($("twsWarningsToggle").checked)loadWarnings("tws");else{if(map.getLayer("tws-alerts-fill"))map.removeLayer("tws-alerts-fill");if(map.getLayer("tws-alerts-line"))map.removeLayer("tws-alerts-line")}};
