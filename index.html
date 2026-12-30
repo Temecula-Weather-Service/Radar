@@ -61,7 +61,10 @@ button:hover{background:#ffffff20}
   <div class="drawer-heading">Map layers</div>
   <label class="layer-option"><input type="checkbox" id="webcamToggle"><span>ALERTCalifornia Cameras</span></label>
   <div class="layer-note">Public camera locations and latest available images. Select a marker to open its camera panel.</div>
-  <div id="cameraStatus">Webcam layer is off.</div>
+  <div id="cameraStatus">Camera layer is off.</div>
+  <label class="layer-option"><input type="checkbox" id="mpingToggle"><span>mPING Reports</span></label>
+  <div class="layer-note">Crowdsourced precipitation and weather reports. Select a report for details.</div>
+  <div id="mpingStatus" class="layer-note" style="padding-left:16px">mPING layer is off.</div>
 </div>
 
 <div id="cameraPanel" aria-label="Camera viewer">
@@ -327,6 +330,78 @@ webcamToggle.addEventListener('change',()=>{
 });
 fetchCameras();
 setInterval(()=>fetchCameras(),300000);
+
+// mPING GeoJSON endpoint supplied for Temecula Weather Service.
+// The renderer accepts standard GeoJSON FeatureCollections and refreshes every minute.
+const MPING_GEOJSON_URL='https://mping-proxy.elliotsimovieproductions.workers.dev/';
+const mpingToggle=document.getElementById('mpingToggle');
+const mpingStatus=document.getElementById('mpingStatus');
+const mpingLayer=L.geoJSON(null,{
+  pointToLayer:(feature,latlng)=>{
+    const props=feature.properties||{};
+    const text=Object.values(props).join(' ').toLowerCase();
+    let fill='#f5d547';
+    if(/hail|ice pellet|sleet/.test(text))fill='#b58cff';
+    else if(/snow|flurr/.test(text))fill='#8bd5ff';
+    else if(/rain|drizzle/.test(text))fill='#55d68b';
+    else if(/wind|damage|funnel|tornado/.test(text))fill='#ff8b58';
+    return L.circleMarker(latlng,{radius:7,color:'#16191b',weight:1.5,fillColor:fill,fillOpacity:0.95});
+  },
+  style:()=>({color:'#f5d547',weight:2,fillColor:'#f5d547',fillOpacity:0.18}),
+  onEachFeature:(feature,layer)=>{
+    const props=feature.properties||{};
+    const rows=Object.entries(props).filter(([k,v])=>v!==null&&v!==undefined&&v!=='')
+      .filter(([k])=>!/^id$|^objectid$|^fid$/i.test(k)).slice(0,18);
+    const title=props.report_type||props.reportType||props.type||props.category||'mPING report';
+    const popup=document.createElement('div');
+    popup.style.minWidth='180px';popup.style.maxWidth='280px';
+    const heading=document.createElement('strong');heading.textContent=String(title);popup.appendChild(heading);
+    rows.forEach(([key,value])=>{
+      const line=document.createElement('div');
+      line.style.marginTop='4px';
+      const label=document.createElement('span');label.style.fontWeight='bold';
+      label.textContent=String(key).replace(/[_-]+/g,' ')+': ';
+      const val=document.createElement('span');
+      val.textContent=typeof value==='object'?JSON.stringify(value):String(value);
+      line.append(label,val);popup.appendChild(line);
+    });
+    layer.bindPopup(popup);
+  }
+});
+let mpingFetchBusy=false;
+async function fetchMping(){
+  if(mpingFetchBusy)return;
+  mpingFetchBusy=true;
+  try{
+    const response=await fetch(MPING_GEOJSON_URL,{headers:{'Accept':'application/geo+json, application/json'},cache:'no-store'});
+    if(!response.ok)throw new Error('HTTP '+response.status);
+    const geojson=await response.json();
+    if(!geojson||geojson.type!=='FeatureCollection'||!Array.isArray(geojson.features))
+      throw new Error('Endpoint did not return a GeoJSON FeatureCollection');
+    mpingLayer.clearLayers();
+    mpingLayer.addData(geojson);
+    const count=geojson.features.length;
+    const updated=new Date().toLocaleTimeString([],{hour:'numeric',minute:'2-digit',second:'2-digit'});
+    mpingStatus.textContent=count.toLocaleString()+' reports · updated '+updated;
+    if(mpingToggle.checked&&!map.hasLayer(mpingLayer))mpingLayer.addTo(map);
+  }catch(error){
+    console.error('mPING GeoJSON:',error);
+    mpingStatus.textContent='Unable to load mPING reports: '+error.message;
+  }finally{mpingFetchBusy=false}
+}
+mpingToggle.addEventListener('change',()=>{
+  if(mpingToggle.checked){
+    mpingLayer.addTo(map);
+    fetchMping();
+    document.getElementById('status').textContent='mPING · Crowdsourced reports';
+  }else{
+    map.removeLayer(mpingLayer);
+    document.getElementById('status').textContent=radarUsingFallback?'MRMS · Base Reflectivity (latest)':'MRMS · Base Reflectivity';
+  }
+});
+fetchMping();
+setInterval(fetchMping,60000);
+
 buildTimes();
 setInterval(buildTimes,300000);
 </script>
