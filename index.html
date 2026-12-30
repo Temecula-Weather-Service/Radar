@@ -261,6 +261,16 @@ setInterval(()=>{
 },120000);
 
 const drawer=document.getElementById('drawer');
+const openDrawerButton=document.getElementById('openDrawer');
+const drawerToggleButton=document.getElementById('drawerToggle');
+function setDrawerOpen(open){
+  drawer.classList.toggle('open',open);
+  openDrawerButton.style.display=open?'none':'block';
+  drawer.setAttribute('aria-hidden',open?'false':'true');
+}
+openDrawerButton.addEventListener('click',()=>setDrawerOpen(true));
+drawerToggleButton.addEventListener('click',()=>setDrawerOpen(false));
+setDrawerOpen(false);
 document.querySelectorAll('.product').forEach(button=>{
   button.addEventListener('click',()=>selectRadarProduct(button.dataset.product));
 });
