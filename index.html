@@ -222,7 +222,7 @@ body.light-theme #status{background:#f8faf0ed;color:#253247;border-color:#cbd5e1
 
   <label class="layer-option"><input type="checkbox" id="nwsWarningsToggle"><span>NWS Warnings</span></label>
   <label class="layer-option"><input type="checkbox" id="twsWarningsToggle"><span>TWS Warnings</span></label>
-  <div class="layer-note">Official Temecula Weather Service warning polygons from the hosted GeoJSON feed.</div>
+  <div class="layer-note">Independent, unofficial Temecula Weather Service warning polygons from the hosted GeoJSON feed.</div>
   <div id="twsWarningsStatus" class="layer-note" style="padding-left:16px">TWS warning layer is off.</div>
   <div class="layer-note">Active NWS warning and watch polygons, color-coded by hazard. Refreshes every 2 minutes.</div>
   <div id="nwsWarningsStatus" class="layer-note" style="padding-left:16px">NWS warning layer is off.</div>
@@ -1042,9 +1042,11 @@ function twsWarningColor(p){
   const supplied=String(p.color||p.fill||p.stroke||'').trim();
   if(/^#[0-9a-f]{3,8}$/i.test(supplied))return supplied;
   const type=String(p.event||p.warning||p.type||p.product||p.name||'').toLowerCase();
+  // Watches use a darker red and a dashed outline; warnings use vivid red.
   if(type.includes('tornado'))return '#ff00ff';
+  if(type.includes('severe thunderstorm watch'))return '#d92b2b';
   if(type.includes('severe thunderstorm'))return '#ff0000';
-  if(type.includes('thunderstorm watch'))return '#db3030';
+  if(type.includes('thunderstorm watch'))return '#d92b2b';
   if(type.includes('flood'))return '#00cd00';
   if(type.includes('marine'))return '#ff8c00';
   if(type.includes('winter')||type.includes('blizzard')||type.includes('snow'))return '#ff69b4';
@@ -1052,24 +1054,51 @@ function twsWarningColor(p){
   if(type.includes('wind'))return '#c08040';
   return '#00fbff';
 }
+function twsPopupList(p,label,values){
+  if(!Array.isArray(values)||!values.length)return;
+  const section=document.createElement('details');section.style.marginTop='7px';
+  const summary=document.createElement('summary');summary.textContent=label+' ('+values.length+')';section.appendChild(summary);
+  const list=document.createElement('ul');list.style.margin='5px 0 0';list.style.paddingLeft='19px';
+  for(const value of values){const item=document.createElement('li');item.style.marginTop='3px';item.textContent=String(value);list.appendChild(item)}
+  section.appendChild(list);return section;
+}
 const twsWarningsLayer=L.geoJSON(null,{
   style:feature=>{
     const p=feature.properties||{},color=twsWarningColor(p);
-    return {color,weight:2.8,opacity:.98,fillColor:color,fillOpacity:.22,lineJoin:'round'};
+    const event=String(p.event||'').toLowerCase(),isWatch=event.includes('watch');
+    return {color,weight:2.8,opacity:.98,fillColor:color,fillOpacity:isWatch?.15:.24,lineJoin:'round',dashArray:isWatch?'8 5':null};
   },
   onEachFeature:(feature,layer)=>{
     const p=feature.properties||{},popup=document.createElement('div');
-    popup.style.minWidth='200px';popup.style.maxWidth='320px';
+    popup.style.minWidth='200px';popup.style.maxWidth='340px';
     const title=document.createElement('strong');
     title.textContent=String(p.event||p.warning||p.type||p.product||p.name||'Temecula Weather Service Warning');
     popup.appendChild(title);
-    for(const [label,value] of [['Headline',p.headline],['Area',p.areaDesc||p.area],['Issued',p.issued||p.effective||p.sent],['Expires',p.expires||p.ends],['Severity',p.severity],['Status',p.status]]){
-      if(value){const row=document.createElement('div');row.style.marginTop='4px';row.textContent=label+': '+String(value);popup.appendChild(row)}
-    }
-    if(p.description||p.instruction){
+    const add=(label,value)=>{
+      if(value!==undefined&&value!==null&&value!==''){
+        const row=document.createElement('div');row.style.marginTop='4px';row.textContent=label+': '+String(value);popup.appendChild(row);
+      }
+    };
+    add('Headline',p.headline);
+    add('Sender',p.sender);
+    add('Status',p.status);
+    add('Message type',p.messageType);
+    add('Threat',p.threat);
+    add('Issued',p.sent);
+    add('Effective',p.effective);
+    add('Expires',p.expires);
+    add('Revision',p.revision);
+    add('Alert ID',p.id||feature.id);
+    for(const section of [
+      twsPopupList(p,'Hazards',p.hazards),
+      twsPopupList(p,'Sources',p.sources),
+      twsPopupList(p,'Impacts',p.impacts),
+      twsPopupList(p,'Preparedness actions',p.actions)
+    ])if(section)popup.appendChild(section);
+    if(p.description){
       const detail=document.createElement('details');detail.style.marginTop='7px';
-      const summary=document.createElement('summary');summary.textContent='Warning details';detail.appendChild(summary);
-      const body=document.createElement('div');body.style.whiteSpace='pre-wrap';body.style.marginTop='5px';body.textContent=String(p.description||p.instruction);detail.appendChild(body);popup.appendChild(detail);
+      const summary=document.createElement('summary');summary.textContent='Full warning text';detail.appendChild(summary);
+      const body=document.createElement('div');body.style.whiteSpace='pre-wrap';body.style.marginTop='5px';body.textContent=String(p.description);detail.appendChild(body);popup.appendChild(detail);
     }
     layer.bindPopup(popup);
     const label=p.headline||p.event||p.warning||p.type||p.product||p.name;
@@ -1087,7 +1116,10 @@ async function fetchTwsWarnings(){
     if(data.type!=='FeatureCollection'||!Array.isArray(data.features))throw new Error('Feed did not return a GeoJSON FeatureCollection');
     twsWarningsLayer.clearLayers();twsWarningsLayer.addData(data);
     if(twsWarningsToggle.checked&&!map.hasLayer(twsWarningsLayer))twsWarningsLayer.addTo(map);
-    twsWarningsStatus.textContent=data.features.length.toLocaleString()+' TWS warnings · updated '+new Date().toLocaleTimeString([],{hour:'numeric',minute:'2-digit'});
+    const feedUpdated=data.metadata?.updated?new Date(data.metadata.updated):new Date();
+    const updatedLabel=Number.isNaN(feedUpdated.getTime())?'unknown':feedUpdated.toLocaleTimeString([],{hour:'numeric',minute:'2-digit'});
+    const activeCount=Number.isFinite(Number(data.metadata?.activeCount))?Number(data.metadata.activeCount):data.features.length;
+    twsWarningsStatus.textContent=activeCount.toLocaleString()+' active TWS warnings · feed updated '+updatedLabel;
   }catch(error){
     console.error('TWS warning feed:',error);
     twsWarningsStatus.textContent='Unable to load TWS warnings: '+error.message;
