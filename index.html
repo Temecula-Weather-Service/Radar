@@ -282,22 +282,52 @@ document.querySelectorAll(".product").forEach(b=>b.onclick=()=>selectProduct(b.d
 const drawer=$("drawer"),opener=$("openDrawer"),closer=$("drawerToggle");
 function drawerSet(open){drawer.classList.toggle("open",open);drawer.style.display=open?"block":"none";drawer.style.visibility=open?"visible":"hidden";drawer.style.pointerEvents=open?"auto":"none";drawer.style.zIndex="2000";opener.style.display=open?"none":"block";opener.style.pointerEvents=open?"none":"auto";drawer.setAttribute("aria-hidden",open?"false":"true")}
 opener.onclick=()=>drawerSet(true);closer.onclick=()=>drawerSet(false);drawerSet(false);
-const modelOverlay={id:"weather-grid",type:"custom",renderingMode:"2d",onAdd(m,gl){
- this.gl=gl;const vs="#version 300 es\nin vec2 a_pos; in vec2 a_uv; uniform mat4 u_matrix; out vec2 v_uv; void main(){gl_Position=u_matrix*vec4(a_pos,0.,1.);v_uv=a_uv;}";
- const fs="#version 300 es\nprecision highp float; in vec2 v_uv; uniform sampler2D u_data; uniform float u_opacity; uniform float u_palette; out vec4 outColor; vec3 refl(float t){if(t<.15)return vec3(0.,.85,.95);if(t<.3)return vec3(0.,.25,.95);if(t<.45)return vec3(0.,.8,.2);if(t<.6)return vec3(.95,.9,0.);if(t<.75)return vec3(1.,.45,0.);if(t<.9)return vec3(.9,0.,0.);return vec3(.9,0.,.8);} vec3 spec(float t){return mix(vec3(.05,.1,.4),vec3(.95,.85,.9),t);} void main(){float v=texture(u_data,v_uv).r;if(v<0.)discard;vec3 c=spec(v);if(u_palette<.5)c=refl(v);outColor=vec4(c,u_opacity);}";
- const compile=(type,src)=>{const s=gl.createShader(type);gl.shaderSource(s,src);gl.compileShader(s);if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(s));return s};
- this.program=gl.createProgram();gl.attachShader(this.program,compile(gl.VERTEX_SHADER,vs));gl.attachShader(this.program,compile(gl.FRAGMENT_SHADER,fs));gl.linkProgram(this.program);if(!gl.getProgramParameter(this.program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(this.program));
- this.buffer=gl.createBuffer();this.texture=gl.createTexture();this.pos=gl.getAttribLocation(this.program,"a_pos");this.uv=gl.getAttribLocation(this.program,"a_uv");this.matrix=gl.getUniformLocation(this.program,"u_matrix");this.opacity=gl.getUniformLocation(this.program,"u_opacity");this.palette=gl.getUniformLocation(this.program,"u_palette");this.data=gl.getUniformLocation(this.program,"u_data");
-},setGrid(g,v,f){this.grid=g;this.values=v;this.field=f;this.dirty=true;map.triggerRepaint()},clear(){this.grid=null;this.values=null;this.count=0;map.triggerRepaint()},render(gl,args){
- if(!this.grid||!this.values)return;
- if(this.dirty){const w=this.grid.width,h=this.grid.height,xy=(x,y)=>{const i=y*(w+1)+x,p=maplibregl.MercatorCoordinate.fromLngLat([this.grid.corner_lons[i],this.grid.corner_lats[i]]);return [p.x,p.y]};
- const verts=new Float32Array(w*h*24);let n=0;const put=(x,y,u,v)=>{const p=xy(x,y);verts[n++]=p[0];verts[n++]=p[1];verts[n++]=u;verts[n++]=v};
- for(let y=0;y<h;y++)for(let x=0;x<w;x++){const u=(x+.5)/w,v=(y+.5)/h;put(x,y,u,v);put(x+1,y,u,v);put(x+1,y+1,u,v);put(x,y,u,v);put(x+1,y+1,u,v);put(x,y+1,u,v)}
- this.count=n/4;gl.bindBuffer(gl.ARRAY_BUFFER,this.buffer);gl.bufferData(gl.ARRAY_BUFFER,verts,gl.STATIC_DRAW);
- const lo=Number(this.field.lo??0),hi=Number(this.field.hi??100),span=hi-lo||1,tex=new Float32Array(w*h);for(let i=0;i<tex.length;i++)tex[i]=Number.isFinite(Number(this.values[i]))?(Number(this.values[i])-lo)/span:-1;
- gl.bindTexture(gl.TEXTURE_2D,this.texture);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);gl.pixelStorei(gl.UNPACK_ALIGNMENT,1);gl.texImage2D(gl.TEXTURE_2D,0,gl.R32F,w,h,0,gl.RED,gl.FLOAT,tex);this.dirty=false}
- gl.useProgram(this.program);gl.bindBuffer(gl.ARRAY_BUFFER,this.buffer);gl.enableVertexAttribArray(this.pos);gl.vertexAttribPointer(this.pos,2,gl.FLOAT,false,16,0);gl.enableVertexAttribArray(this.uv);gl.vertexAttribPointer(this.uv,2,gl.FLOAT,false,16,8);gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,this.texture);gl.uniform1i(this.data,0);gl.uniformMatrix4fv(this.matrix,false,args.defaultProjectionData.mainMatrix);gl.uniform1f(this.opacity,.88);gl.uniform1f(this.palette,/reflectivity|dbz/i.test(this.field.id+" "+$("modelVariable").value)?0:3);gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);gl.drawArrays(gl.TRIANGLES,0,this.count)
-}};
+const MODEL_VS=`#version 300 es
+in vec2 a_pos; in vec2 a_grid; uniform mat4 u_matrix; out vec2 v_grid;
+void main(){gl_Position=u_matrix*vec4(a_pos,0.,1.);v_grid=a_grid;}`;
+const MODEL_FS=`#version 300 es
+precision highp float; precision highp sampler2D;
+in vec2 v_grid; uniform sampler2D u_data; uniform bool u_smooth;
+uniform float u_lo,u_hi,u_hide,u_opacity; uniform bool u_categorical;
+uniform int u_count; uniform vec3 u_colors[40]; uniform float u_bounds[41];
+uniform bool u_binned; out vec4 outColor; const float MISSING=-1e19;
+float cell(ivec2 p){return texelFetch(u_data,clamp(p,ivec2(0),textureSize(u_data,0)-1),0).r;}
+float interpolate(float own){ivec2 b=ivec2(floor(v_grid));vec2 f=fract(v_grid);float sum=0.,total=0.;
+for(int j=0;j<=1;j++)for(int i=0;i<=1;i++){float v=cell(b+ivec2(i,j));if(v<MISSING)continue;float w=(i==0?1.-f.x:f.x)*(j==0?1.-f.y:f.y);sum+=v*w;total+=w;}return total>0.?sum/total:own;}
+float vote(){ivec2 b=ivec2(floor(v_grid));vec2 f=fract(v_grid);float v[4],w[4];
+for(int k=0;k<4;k++){ivec2 o=ivec2(k%2,k/2);v[k]=floor(cell(b+o)+.5);w[k]=(o.x==0?1.-f.x:f.x)*(o.y==0?1.-f.y:f.y);}
+float best=0.,bw=-1.;for(int k=0;k<4;k++){if(v[k]<MISSING)continue;float q=0.;for(int m=0;m<4;m++)if(v[m]==v[k])q+=w[m];if(q>bw){best=v[k];bw=q;}}return best;}
+void main(){float own=cell(ivec2(floor(v_grid+.5)));if(own<MISSING)discard;float value=u_smooth?(u_categorical?vote():interpolate(own)):(u_categorical?floor(own+.5):own);
+float edge=max(fwidth(value),1e-6);float alpha=(!u_smooth||u_categorical)?step(u_hide,value):clamp((value-u_hide)/edge+.5,0.,1.);if(alpha<=0.)discard;alpha*=u_opacity;
+float t=clamp((value-u_lo)/(u_hi-u_lo),0.,1.);vec3 color;
+if(u_binned&&u_smooth){color=u_colors[0];for(int i=1;i<u_count;i++){float a=.5*(u_bounds[i-1]+u_bounds[i]),b=.5*(u_bounds[i]+u_bounds[i+1]);if(value>a)color=mix(u_colors[i-1],u_colors[i],clamp((value-a)/max(b-a,1e-6),0.,1.));}}
+else if(u_binned){int bin=0;for(int i=1;i<u_count;i++)if(value>=u_bounds[i])bin=i;color=u_colors[bin];}
+else{float x=t*float(u_count-1);int i=int(floor(x));color=u_smooth?mix(u_colors[i],u_colors[min(i+1,u_count-1)],fract(x)):u_colors[i];}
+outColor=vec4(color*alpha,alpha);}`;
+function modelShader(gl,type,source){const s=gl.createShader(type);gl.shaderSource(s,source);gl.compileShader(s);if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(s));return s}
+function modelStyle(f){const id=String(f.id||"").toLowerCase(),has=x=>id.includes(x);
+let colors=["30123b","4040a2","466be3","4294ff","28bceb","18ddc2","32f298","6dfe62","a4fc3c","cbed34","ecd13a","fdae35","fb8122","ec530f","d23105","ac1701","7a0403"],bounds=null,min=-Infinity,categorical=false;
+if(has("reflectivity")){bounds=[5,10,15,20,25,30,35,40,45,50,55,60,65,70,75,80];colors=["00ecec","01a0f6","0000f6","00ff00","00c800","009000","ffff00","e7c000","ff9000","ff0000","d60000","c00000","ff00ff","9955c9","000000"];min=5}
+else if(has("precipitation-type")){colors=["2ca02c","d62728","9467bd","1f77b4"];categorical=true;min=1}
+else if(has("temperature")){colors=["91003f","ce1256","e7298a","ffbee8","ffffff","bcbddc","756bb1","0d3d9c","299eff","73d7ff","30cfc2","31a354","a1d99b","ffffb3","fed176","fc4e2a","800026"];bounds=[-65,-55,-45,-35,-25,-15,-5,5,15,25,35,45,55,65,75,85,95];}
+else if(has("relative-humidity")||has("dew-point"))colors=["543005","8c510a","bf812d","dfc27d","f6e8c3","f5f5f5","c7eae5","80cdc1","35978f","01665e","003c30"];
+else if(has("precipitation")){colors=["ffffd9","edf8b1","c7e9b4","7fcdbb","41b6c4","1d91c0","225ea8","253494","081d58"];min=.01}
+else if(has("snowfall")||has("snow-depth")){colors=["00ffff","ff00ff"];min=.1}
+const lo=Number.isFinite(Number(f.lo))?Number(f.lo):0,hi=Number.isFinite(Number(f.hi))&&Number(f.hi)>lo?Number(f.hi):lo+1;
+return {colors,bounds,min,categorical,lo,hi};}
+const modelOverlay={id:"weather-grid",type:"custom",renderingMode:"2d",vertices:null,dirty:false,count:0,
+onAdd(m,gl){this.program=gl.createProgram();gl.attachShader(this.program,modelShader(gl,gl.VERTEX_SHADER,MODEL_VS));gl.attachShader(this.program,modelShader(gl,gl.FRAGMENT_SHADER,MODEL_FS));gl.linkProgram(this.program);if(!gl.getProgramParameter(this.program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(this.program));this.vao=gl.createVertexArray();this.buffer=gl.createBuffer();this.texture=gl.createTexture();this.u={};for(const n of ["matrix","lo","hi","hide","opacity","categorical","count","colors","binned","bounds","data","smooth"])this.u[n]=gl.getUniformLocation(this.program,"u_"+n)},
+setGrid(g,v,f){const w=g.width,h=g.height,mercX=lon=>maplibregl.MercatorCoordinate.fromLngLat([lon,0]).x,mercY=lat=>maplibregl.MercatorCoordinate.fromLngLat([0,lat]).y;let xs,ys;
+if(g.native){xs=g.corner_lons.map(mercX);ys=g.corner_lats.map(mercY)}else{const edges=p=>Array.from({length:p.length+1},(_,i)=>i===0?p[0]-(p[1]-p[0])/2:i===p.length?p[i-1]+(p[i-1]-p[i-2])/2:(p[i-1]+p[i])/2);const ex=edges(g.lons.map(mercX)),ey=edges(g.lats.map(mercY));xs=[];ys=[];for(const y of ey)for(const x of ex){xs.push(x);ys.push(y)}}
+const verts=new Float32Array(w*h*24);let n=0;const add=(x,y)=>{const i=y*(w+1)+x;verts[n++]=xs[i];verts[n++]=ys[i];verts[n++]=x-.5;verts[n++]=y-.5};
+for(let y=0;y<h;y++)for(let x=0;x<w;x++){const v=Number(v[y*w+x]);if(!Number.isFinite(v))continue;add(x,y);add(x+1,y);add(x,y+1);add(x+1,y);add(x+1,y+1);add(x,y+1)}
+const style=modelStyle(f),colors=new Float32Array(120),bounds=new Float32Array(41);style.colors.slice(0,40).forEach((hex,i)=>{for(let k=0;k<3;k++)colors[i*3+k]=parseInt(hex.slice(k*2,k*2+2),16)/255});if(style.bounds)bounds.set(style.bounds.slice(0,41));
+this.vertices=verts.subarray(0,n);this.count=n/4;this.field=new Float32Array(w*h);for(let i=0;i<w*h;i++){const v=Number(v[i]);this.field[i]=Number.isFinite(v)?v:-1e20}this.width=w;this.height=h;this.style=style;this.colors=colors;this.bounds=bounds;this.dirty=true;map.triggerRepaint()},
+clear(){this.vertices=null;this.count=0;map.triggerRepaint()},
+render(gl,args){if(!this.vertices)return;const matrix=args.defaultProjectionData?.mainMatrix||args.modelViewProjectionMatrix||args;gl.useProgram(this.program);gl.bindVertexArray(this.vao);
+if(this.dirty){gl.bindBuffer(gl.ARRAY_BUFFER,this.buffer);gl.bufferData(gl.ARRAY_BUFFER,this.vertices,gl.DYNAMIC_DRAW);const p=gl.getAttribLocation(this.program,"a_pos"),q=gl.getAttribLocation(this.program,"a_grid");gl.enableVertexAttribArray(p);gl.enableVertexAttribArray(q);gl.vertexAttribPointer(p,2,gl.FLOAT,false,16,0);gl.vertexAttribPointer(q,2,gl.FLOAT,false,16,8);gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,this.texture);gl.pixelStorei(gl.UNPACK_ALIGNMENT,4);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST);gl.texImage2D(gl.TEXTURE_2D,0,gl.R32F,this.width,this.height,0,gl.RED,gl.FLOAT,this.field);this.dirty=false}
+const st=this.style;gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,this.texture);gl.uniform1i(this.u.data,0);gl.uniform1i(this.u.smooth,1);gl.uniformMatrix4fv(this.u.matrix,false,matrix);gl.uniform1f(this.u.lo,st.lo);gl.uniform1f(this.u.hi,st.hi);gl.uniform1f(this.u.hide,Number.isFinite(st.min)?st.min-1e-6:-1e30);gl.uniform1f(this.u.opacity,.88);gl.uniform1i(this.u.categorical,st.categorical?1:0);gl.uniform1i(this.u.count,st.colors.length);gl.uniform3fv(this.u.colors,this.colors);gl.uniform1i(this.u.binned,st.bounds?1:0);gl.uniform1fv(this.u.bounds,this.bounds);gl.enable(gl.BLEND);gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA);gl.drawArrays(gl.TRIANGLES,0,this.count);gl.bindVertexArray(null)}
+};
 function installGrid(){if(!map.getLayer("weather-grid")){const label=map.getStyle().layers.find(l=>l.type==="symbol");map.addLayer(modelOverlay,label?.id)}modelOverlay.setGrid(grid,values,field)}
 async function json(url){const r=await fetch(url,{cache:"no-store"});if(!r.ok)throw Error("HTTP "+r.status);return r.json()}
 async function gz(url){const r=await fetch(url,{cache:"no-store"});if(!r.ok)throw Error("HTTP "+r.status);const b=await r.arrayBuffer();const d=await new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer();const x=JSON.parse(new TextDecoder().decode(d));return Array.isArray(x)?x:(x.values||x.data||x.grid||x.v||x.field)}
