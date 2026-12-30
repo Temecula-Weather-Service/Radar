@@ -31,6 +31,8 @@ button:hover{background:#ffffff20}
 .camera-marker.offline{background:#888}
 .mping-icon-marker{background:transparent;border:0}
 .mping-icon-marker img{display:block;width:26px;height:26px;object-fit:contain;filter:drop-shadow(0 1px 2px #000b);user-select:none;-webkit-user-drag:none}
+.lsr-icon-marker{background:transparent;border:0}
+.lsr-icon-marker img{display:block;width:28px;height:28px;object-fit:contain;filter:drop-shadow(0 1px 2px #000b);user-select:none;-webkit-user-drag:none}
 #cameraPanel{display:none;position:absolute;z-index:1200;left:10px;top:10px;bottom:10px;width:min(430px,calc(100vw - 20px));max-height:calc(100vh - 20px);box-sizing:border-box;background:#202326;color:#fff;border:1px solid #555;box-shadow:0 2px 12px #0009;overflow:hidden}
 #cameraPanel.open{display:flex;flex-direction:column}
 #cameraPanelHeader{display:flex;align-items:flex-start;gap:8px;padding:12px 12px 8px;background:#292d30;flex:0 0 auto}
@@ -67,6 +69,9 @@ button:hover{background:#ffffff20}
   <label class="layer-option"><input type="checkbox" id="mpingToggle"><span>mPING Reports</span></label>
   <div class="layer-note">Crowdsourced precipitation and weather reports. Select a report for details.</div>
   <div id="mpingStatus" class="layer-note" style="padding-left:16px">mPING layer is off.</div>
+  <label class="layer-option"><input type="checkbox" id="lsrToggle"><span>Local Storm Reports (LSR)</span></label>
+  <div class="layer-note">NWS Local Storm Reports for the Southern California and nearby region. Select a report for details.</div>
+  <div id="lsrStatus" class="layer-note" style="padding-left:16px">LSR layer is off.</div>
 </div>
 
 <div id="cameraPanel" aria-label="Camera viewer">
@@ -341,7 +346,7 @@ const mpingStatus=document.getElementById('mpingStatus');
 // Reuse the custom PNG mPING symbols from the original TW1 Analyst map.
 // Leaflet displays these as ordinary image markers, so the images do not need
 // MapLibre's map.loadImage()/addImage() API or cross-origin canvas access.
-const MPING_ICON_BASE='https://tw1analyst.pages.dev/icons/';
+const MPING_ICON_BASE='./';
 const MPING_ICONS={
   none:'mping_none.png',
   windGust:'mping_non_tstm_wnd_gst.png',
@@ -433,6 +438,98 @@ mpingToggle.addEventListener('change',()=>{
 });
 fetchMping();
 setInterval(fetchMping,60000);
+ 
+// NWS Local Storm Reports (LSRs), served as GeoJSON by the Iowa Environmental Mesonet.
+// Geographic bounds cover California and nearby portions of the western U.S.
+const LSR_GEOJSON_URL='https://mesonet.agron.iastate.edu/geojson/lsr.geojson?west=-125&east=-113&north=43.5&south=31&hours=48';
+const LSR_ICON_BASE='./';
+const LSR_ICONS={
+  tornado:'lsr_tornado.png',waterspout:'lsr_waterspout.png',hail:'lsr_hail.png',
+  rain:'lsr_rain.png',snow:'lsr_snow.png',windDamage:'lsr_tstm_wnd_damage.png',
+  windGust:'lsr_tstm_wnd_gst.png',nonStormWind:'lsr_non_tstm_wnd_gst.png'
+};
+const lsrToggle=document.getElementById('lsrToggle');
+const lsrStatus=document.getElementById('lsrStatus');
+let lsrFetchBusy=false;
+function lsrValue(props,...keys){
+  for(const key of keys){
+    const found=Object.keys(props||{}).find(k=>k.toLowerCase()===key.toLowerCase());
+    if(found!==undefined&&props[found]!==null&&props[found]!=='')return props[found];
+  }
+  return '';
+}
+function lsrIconFile(props){
+  const type=String(lsrValue(props,'typetext','type','report_type','report')).toLowerCase();
+  const code=String(lsrValue(props,'typecode')).toLowerCase();
+  const t=type+' '+code;
+  if(/tornado/.test(t))return LSR_ICONS.tornado;
+  if(/waterspout/.test(t))return LSR_ICONS.waterspout;
+  if(/hail/.test(t))return LSR_ICONS.hail;
+  if(/snow|sleet|ice/.test(t))return LSR_ICONS.snow;
+  if(/rain|flood|precip/.test(t))return LSR_ICONS.rain;
+  if(/non.?tstm.*(wind|gust)|high sustained wind/.test(t))return LSR_ICONS.nonStormWind;
+  if(/tstm.*(damage|dmg)|thunderstorm.*damage/.test(t))return LSR_ICONS.windDamage;
+  if(/tstm.*(gust|wind)|thunderstorm.*wind/.test(t))return LSR_ICONS.windGust;
+  return LSR_ICONS.windGust;
+}
+function lsrTime(value){
+  if(!value)return 'Time unavailable';
+  const d=new Date(value);
+  return Number.isNaN(d.getTime())?String(value):d.toLocaleString([],{month:'short',day:'numeric',year:'numeric',hour:'numeric',minute:'2-digit',timeZoneName:'short'});
+}
+const lsrLayer=L.geoJSON(null,{
+  pointToLayer:(feature,latlng)=>{
+    const props=feature.properties||{},file=lsrIconFile(props);
+    const icon=L.divIcon({className:'lsr-icon-marker',html:'<img src="'+LSR_ICON_BASE+file+'" alt="NWS Local Storm Report" width="28" height="28" draggable="false">',iconSize:[28,28],iconAnchor:[14,14]});
+    return L.marker(latlng,{icon,title:String(lsrValue(props,'typetext','type')||'Local Storm Report')});
+  },
+  onEachFeature:(feature,layer)=>{
+    const p=feature.properties||{};
+    const type=String(lsrValue(p,'typetext','type')||'Local Storm Report');
+    const magnitude=lsrValue(p,'mag','magnitude');
+    const city=lsrValue(p,'city','location');
+    const county=lsrValue(p,'county');
+    const state=lsrValue(p,'state');
+    const source=lsrValue(p,'source');
+    const remark=lsrValue(p,'remark','remarks');
+    const valid=lsrValue(p,'valid','timestamp','obtime');
+    const wfo=lsrValue(p,'wfo');
+    const popup=document.createElement('div');popup.style.minWidth='190px';popup.style.maxWidth='300px';
+    const h=document.createElement('strong');h.textContent=type;popup.appendChild(h);
+    const add=(label,value)=>{if(value!==''&&value!==undefined){const el=document.createElement('div');el.style.marginTop='4px';el.textContent=label+value;popup.appendChild(el)}};
+    add('Time: ',lsrTime(valid));add('Magnitude: ',magnitude);add('Location: ',[city,county,state].filter(Boolean).join(', '));
+    add('Source: ',source);add('WFO: ',wfo);add('Remarks: ',remark);
+    layer.bindPopup(popup);
+  }
+});
+async function fetchLsr(){
+  if(lsrFetchBusy)return;
+  lsrFetchBusy=true;lsrStatus.textContent='Loading NWS Local Storm Reports…';
+  try{
+    const response=await fetch(LSR_GEOJSON_URL,{headers:{Accept:'application/geo+json, application/json'},cache:'no-store'});
+    if(!response.ok)throw new Error('HTTP '+response.status);
+    const data=await response.json();
+    if(data.type!=='FeatureCollection'||!Array.isArray(data.features))throw new Error('Invalid GeoJSON FeatureCollection');
+    lsrLayer.clearLayers();lsrLayer.addData(data);
+    lsrStatus.textContent=data.features.length.toLocaleString()+' reports · past 48 hours · refreshes every 5 minutes';
+    if(lsrToggle.checked&&!map.hasLayer(lsrLayer))lsrLayer.addTo(map);
+  }catch(error){
+    console.error('NWS LSR feed:',error);
+    lsrStatus.textContent='Unable to load LSRs: '+error.message;
+  }finally{lsrFetchBusy=false}
+}
+lsrToggle.addEventListener('change',()=>{
+  if(lsrToggle.checked){
+    lsrLayer.addTo(map);fetchLsr();
+    document.getElementById('status').textContent='NWS · Local Storm Reports';
+  }else{
+    map.removeLayer(lsrLayer);
+    document.getElementById('status').textContent=radarUsingFallback?'MRMS · Base Reflectivity (latest)':'MRMS · Base Reflectivity';
+  }
+});
+fetchLsr();
+setInterval(fetchLsr,300000);
+
 
 buildTimes();
 setInterval(buildTimes,300000);
