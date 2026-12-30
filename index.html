@@ -81,6 +81,97 @@ body.light-theme #cameraMessage{color:#333}
 body.light-theme #cameraMode{background:#ddd;border-color:#aaa;color:#202326}
 body.light-theme .leaflet-control-attribution{background:#ffffffc9;color:#333}
 @media(max-width:520px){#cameraPanel{width:calc(100vw - 20px)}}
+
+/* Refined radar-console interface */
+:root{color-scheme:dark;--panel:#171c24f2;--panel-edge:#ffffff20;--muted:#aab5c4;--accent:#77aaff}
+body{font-family:Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;background:#111820}
+#drawer{
+  width:min(390px,calc(100vw - 18px));right:9px;bottom:100px;
+  max-height:min(76vh,760px);padding:10px 0 14px;
+  background:linear-gradient(155deg,#202a37f7,#111820f7);
+  border:1px solid var(--panel-edge);border-radius:16px;
+  box-shadow:0 18px 55px #0009;backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);
+  scrollbar-width:thin;scrollbar-color:#596779 transparent
+}
+#drawerToggle{height:30px;width:42px;margin:0 auto 3px;border-radius:9px;color:#c8d4e2;font-size:22px;line-height:20px;padding:0}
+#modeSwitch{padding:8px 14px 12px;gap:8px}
+#modeSwitch button{
+  border:1px solid #ffffff20;border-radius:10px;padding:11px 8px;
+  background:#ffffff08;color:#c8d4e2;font-size:14px;transition:background .15s,border-color .15s
+}
+#modeSwitch button.active{background:#315b91;border-color:#6ea5e8;color:#fff;box-shadow:inset 0 1px #ffffff20}
+.drawer-heading{padding:15px 17px 7px;color:#8fa0b4;font-size:10px;font-weight:800;letter-spacing:.13em}
+.product{
+  margin:2px 9px;width:calc(100% - 18px);border-radius:9px;
+  padding:11px 12px;font-size:15px;font-weight:600;color:#dce5ef;
+  transition:background .15s,color .15s
+}
+.product:hover{background:#ffffff12}
+.product.active{background:#263e59;color:#fff;box-shadow:inset 3px 0 #78b2ff}
+#modelControls{padding:5px 16px 14px}
+#modelControls label{margin:12px 0 6px;color:#aebccc;font-size:12px;font-weight:650}
+#modelControls select{
+  min-height:42px;padding:10px 12px;border-radius:9px;
+  background:#111923;border:1px solid #ffffff25;font-size:14px
+}
+#modelLead{margin-top:7px;accent-color:#78b2ff}
+#modelLeadLabel{font-size:12px;color:#dce5ef;font-weight:650}
+#modelStatus{margin-top:7px;padding:9px 10px;border-radius:8px;background:#ffffff0a;color:#aebccc;line-height:1.45}
+#themeChoices{padding:7px 16px 12px!important}
+.theme-choice{border-radius:9px!important;padding:9px!important;font-size:13px!important;font-weight:650}
+.layer-option{
+  margin:2px 9px;padding:10px 10px;border-radius:9px;
+  font-size:14px;font-weight:650;color:#dce5ef
+}
+.layer-option:hover{background:#ffffff0a}
+.layer-option input{width:17px;height:17px;accent-color:#78aaff}
+.layer-note{padding-left:39px;padding-right:14px;color:#92a1b2;font-size:11px;line-height:1.45}
+#cameraStatus,#mpingStatus,#lsrStatus{color:#91a3b8;font-size:11px;line-height:1.4}
+#controls{
+  right:9px;bottom:9px;width:min(390px,calc(100vw - 18px));
+  padding:9px 13px 11px;border:1px solid #ffffff20;border-radius:14px;
+  background:#171c24ed;box-shadow:0 8px 30px #0007;
+  backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px)
+}
+#openDrawer{font-size:22px!important;line-height:20px!important;padding:0 0 6px!important;color:#a9cfff}
+#time{font-size:13px;letter-spacing:.01em;color:#dce5ef;margin:0}
+#status{
+  left:10px;bottom:10px;padding:8px 11px;border:1px solid #ffffff20;border-radius:9px;
+  background:#171c24e8;color:#e4edf7;font-size:11px;font-weight:650;
+  box-shadow:0 4px 18px #0005;backdrop-filter:blur(10px)
+}
+.leaflet-bar,.leaflet-control-zoom{border:1px solid #ffffff25!important;border-radius:9px!important;overflow:hidden;box-shadow:0 4px 16px #0005!important}
+.leaflet-control-zoom a{background:#18212c!important;color:#e5edf7!important;border-bottom-color:#ffffff20!important}
+.leaflet-control-attribution{border-radius:6px 0 0 0;padding:2px 5px}
+#cameraPanel{border:1px solid #ffffff25;border-radius:14px;box-shadow:0 18px 50px #0009;background:#171e28}
+#cameraPanelHeader,#cameraInfo,#cameraFooter{background:#202a37}
+#cameraPanelHeader{padding:14px}
+#cameraTitle{font-size:15px}
+#cameraMode{border-radius:9px;border-color:#52749a;background:#29486b;font-size:14px;font-weight:650;padding:11px}
+body.light-theme{--panel:#f7f9fc}
+body.light-theme #drawer{
+  background:linear-gradient(155deg,#fffffffa,#edf2f8fa);border-color:#cbd5e1;
+  box-shadow:0 18px 50px #17203335
+}
+body.light-theme #modeSwitch button{background:#edf1f6;color:#334155;border-color:#cbd5e1}
+body.light-theme #modeSwitch button.active{background:#d9e9ff;color:#174b83;border-color:#8bb8ed}
+body.light-theme .product{color:#334155}
+body.light-theme .product.active{background:#e1edfb;color:#174b83}
+body.light-theme #modelControls label,body.light-theme .drawer-heading{color:#64748b}
+body.light-theme #modelControls select{background:#fff;color:#1e293b;border-color:#cbd5e1}
+body.light-theme #modelStatus{background:#e9eef5;color:#475569}
+body.light-theme .layer-option{color:#334155}
+body.light-theme .layer-note,body.light-theme #cameraStatus,body.light-theme #mpingStatus,body.light-theme #lsrStatus{color:#64748b}
+body.light-theme #controls{background:#f8faf0ed;border-color:#cbd5e1}
+body.light-theme #time{color:#253247}
+body.light-theme #status{background:#f8faf0ed;color:#253247;border-color:#cbd5e1}
+@media(max-width:520px){
+  #drawer{right:6px;bottom:88px;width:calc(100vw - 12px);max-height:78vh;border-radius:14px}
+  #controls{right:6px;bottom:6px;width:calc(100vw - 12px)}
+  #status{left:7px;bottom:7px;max-width:calc(100vw - 30px)}
+  #cameraPanel{left:6px;top:6px;bottom:6px;width:calc(100vw - 12px);max-height:calc(100vh - 12px);border-radius:12px}
+}
+
 </style>
 </head>
 <body>
