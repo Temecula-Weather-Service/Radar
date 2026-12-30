@@ -439,7 +439,9 @@ vec3 ramp(float t){
   return mix(c6,c7,(t-0.93)/0.07);
 }
 void main(){
-  float raw=texture2D(u_values,v_uv).r;
+  vec4 sampleValue=texture2D(u_values,v_uv);
+  if(sampleValue.a<0.5)discard;
+  float raw=sampleValue.r;
   float t=clamp(raw,0.0,1.0);
   gl_FragColor=vec4(ramp(t),u_opacity);
 }`);
@@ -529,8 +531,8 @@ function modelSetMode(mode){
   if(modelMode){
     if(activeRadarLayer&&map.hasLayer(activeRadarLayer))map.removeLayer(activeRadarLayer);
     document.getElementById('status').textContent='Weather Models · '+modelSelect.value;
+    if(!map.hasLayer(modelGridLayer))modelGridLayer.addTo(map);
     if(!modelRun)loadModel(modelSelect.value);
-    else if(!map.hasLayer(modelGridLayer))modelGridLayer.addTo(map);
   }else{
     if(map.hasLayer(modelGridLayer))map.removeLayer(modelGridLayer);
     modelClearCanvas();
