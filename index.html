@@ -153,22 +153,22 @@ function setTheme(theme){
 // Each product is served by its own documented GeoServer WMS layer.
 const mrmsLayers={
   base:L.tileLayer.wms('https://opengeo.ncep.noaa.gov/geoserver/conus/conus_bref_qcd/ows',{
-    layers:'conus_bref_qcd',styles:'radar_reflectivity',format:'image/png',
+    layers:'conus_bref_qcd',styles:'radar_reflectivity',interpolations:'nearest neighbor',format:'image/png',
     transparent:true,version:'1.1.1',opacity:0.92,tiled:true,
     className:'radar-pixelated',crossOrigin:true
   }),
   composite:L.tileLayer.wms('https://opengeo.ncep.noaa.gov/geoserver/conus/conus_cref_qcd/ows',{
-    layers:'conus_cref_qcd',styles:'',format:'image/png',
+    layers:'conus_cref_qcd',styles:'',interpolations:'nearest neighbor',format:'image/png',
     transparent:true,version:'1.1.1',opacity:0.92,tiled:true,
     className:'radar-pixelated',crossOrigin:true
   }),
   ptype:L.tileLayer.wms('https://opengeo.ncep.noaa.gov/geoserver/conus/conus_pcpn_typ/ows',{
-    layers:'conus_pcpn_typ',styles:'',format:'image/png',
+    layers:'conus_pcpn_typ',styles:'',interpolations:'nearest neighbor',format:'image/png',
     transparent:true,version:'1.1.1',opacity:0.92,tiled:true,
     className:'radar-pixelated',crossOrigin:true
   }),
   tops:L.tileLayer.wms('https://opengeo.ncep.noaa.gov/geoserver/conus/conus_neet_v18/ows',{
-    layers:'conus_neet_v18',styles:'',format:'image/png',
+    layers:'conus_neet_v18',styles:'',interpolations:'nearest neighbor',format:'image/png',
     transparent:true,version:'1.1.1',opacity:0.92,tiled:true,
     className:'radar-pixelated',crossOrigin:true
   })
